@@ -63,7 +63,7 @@
       <label for="name">Full name</label>
       <input id="name" autocomplete="name" placeholder="Your name">
       <label for="username">Username</label>
-      <input id="username" placeholder="priya.patient" autocomplete="username">
+      <input id="username" placeholder="your.username" autocomplete="username">
       <label for="phone">Phone</label>
       <input id="phone" type="tel" placeholder="+91 …" autocomplete="tel">
       <div class="doc-only" id="docFields">
@@ -80,11 +80,11 @@
         <div class="row2">
           <div>
             <label for="regNo">Registration No.</label>
-            <input id="regNo" placeholder="DMC-28491">
+            <input id="regNo" placeholder="State / NMC number">
           </div>
           <div>
             <label for="council">Council</label>
-            <input id="council" placeholder="Delhi Medical Council">
+            <input id="council" placeholder="State Medical Council">
           </div>
         </div>
         <p class="hint" style="margin-top:0">Doctors stay <strong>pending</strong> until a coordinator approves NMC/registration.</p>
@@ -99,31 +99,21 @@
     <label for="password">Password</label>
     <input id="password" type="password" autocomplete="current-password" placeholder="••••••••">
     <button id="go" type="button">Continue</button>
-    <p class="hint" id="demoHint" hidden>Demo: <code>doctor@lavkare.in</code> / <code>coordinator@lavkare.in</code> / <code>patient@lavkare.in</code> · <code>demo123</code><br>API: <span id="apiBase"></span></p>
-    <p class="hint" id="prodHint">Coordinators are provisioned by LavKare — use Sign in. Patients &amp; doctors can create accounts.<br>API: <span id="apiBaseProd"></span></p>
+    <p class="hint">Need help? <a href="/contact">Contact Us</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a> · <a href="/refund">Refunds</a></p>
+    <p class="hint" style="margin-top:8px"><strong>LavKare</strong> — Operated by <strong>JATIN PRATAP SINGH</strong><br>
+      <a href="mailto:jatinpratapsingh123@gmail.com">jatinpratapsingh123@gmail.com</a> · <a href="tel:+917905104118">+91 7905104118</a></p>
   </main>
   <script src="/assets/api-client.js"></script>
   <script>
     (function () {
       const params = new URLSearchParams(location.search);
       let mode = params.get('mode') === 'signup' ? 'signup' : 'login';
-      const demoMode = params.get('demo') === '1';
       const roleParam = params.get('role');
       if (roleParam) document.getElementById('role').value = roleParam;
 
       const roleEl = document.getElementById('role');
       const emailEl = document.getElementById('email');
       const coordOpt = document.getElementById('roleCoordinator');
-      const defaults = {
-        doctor: 'doctor@lavkare.in',
-        coordinator: 'coordinator@lavkare.in',
-        patient: 'patient@lavkare.in',
-      };
-
-      document.getElementById('demoHint').hidden = !demoMode;
-      document.getElementById('prodHint').hidden = demoMode;
-      document.getElementById('apiBase').textContent = LavKareAPI.baseUrl;
-      document.getElementById('apiBaseProd').textContent = LavKareAPI.baseUrl;
 
       function syncMode() {
         const signup = mode === 'signup';
@@ -140,7 +130,6 @@
         if (coordOpt) coordOpt.disabled = signup;
         if (signup && roleEl.value === 'coordinator') roleEl.value = 'patient';
         syncDocFields();
-        if (demoMode && !signup && !emailEl.value) emailEl.value = defaults[roleEl.value] || '';
       }
       function syncDocFields() {
         const show = mode === 'signup' && roleEl.value === 'doctor';
@@ -149,10 +138,7 @@
 
       document.getElementById('tabLogin').onclick = () => { mode = 'login'; syncMode(); };
       document.getElementById('tabSignup').onclick = () => { mode = 'signup'; emailEl.value = ''; syncMode(); };
-      roleEl.addEventListener('change', () => {
-        if (demoMode && mode === 'login') emailEl.value = defaults[roleEl.value] || emailEl.value;
-        syncDocFields();
-      });
+      roleEl.addEventListener('change', syncDocFields);
 
       LavKareAPI.registerServiceWorker();
       syncMode();
@@ -217,7 +203,7 @@
           }
         } catch (e) {
           err.style.color = '#B8001A';
-          err.textContent = e.message || 'Request failed. Is the API running?';
+          err.textContent = e.message || 'Sign-in failed. Please try again or contact support.';
         }
       }
       document.getElementById('go').addEventListener('click', submit);

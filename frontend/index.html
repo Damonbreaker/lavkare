@@ -3,14 +3,98 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>LavKare</title>
-<meta name="description" content="LavKare clinical OPD platform">
+<title>LavKare — Online &amp; In-Clinic Doctor Consultations</title>
+<meta name="description" content="LavKare connects patients with registered doctors for teleconsultation and in-clinic OPD. Operated by JATIN PRATAP SINGH (Sole Proprietorship).">
 <meta name="theme-color" content="#F1F5F7">
 <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
-<meta http-equiv="refresh" content="0;url=/login/">
-<script>location.replace('/login/');</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/legal.css">
+<link rel="stylesheet" href="/assets/landing.css">
 </head>
-<body>
-  <p>Opening <a href="/login/">LavKare Login</a>…</p>
+<body class="lk-landing">
+  <header class="lk-top">
+    <a class="lk-brand" href="/"><img src="/assets/lavkare-logo.svg" alt="LavKare"></a>
+    <nav class="lk-nav" aria-label="Primary">
+      <a href="/contact">Contact Us</a>
+      <a href="/login/">Sign in</a>
+      <a class="lk-cta" href="/login/?mode=signup&amp;role=patient">Book a consult</a>
+    </nav>
+  </header>
+
+  <main>
+    <section class="lk-hero">
+      <p class="lk-kicker">Teleconsultation &amp; clinic OPD · India</p>
+      <h1>LavKare</h1>
+      <p class="lk-lead">Book a registered doctor for online video consultation or in-clinic OPD — clear fees in ₹, UPI payment to the doctor, and Meet links only after payment is verified.</p>
+      <div class="lk-actions">
+        <a class="lk-btn" href="/login/?mode=signup&amp;role=patient">Continue as patient</a>
+        <a class="lk-btn ghost" href="/login/?mode=signup&amp;role=doctor">Doctor registration</a>
+      </div>
+    </section>
+
+    <section class="lk-section" id="services" aria-labelledby="svc-title">
+      <h2 id="svc-title">What LavKare sells</h2>
+      <p>LavKare is a software platform that helps patients schedule paid consultations with independent registered medical practitioners. Typical services include:</p>
+      <ul>
+        <li><strong>Online teleconsultation</strong> — video consult via Google Meet after the doctor verifies your UPI payment.</li>
+        <li><strong>In-clinic OPD booking</strong> — reserve a clinic slot, pay the doctor’s fee via UPI, and check in at the clinic.</li>
+        <li><strong>Prescription &amp; follow-up workflow</strong> — doctors issue advice/prescriptions through the portal after the consult.</li>
+      </ul>
+      <p>LavKare does <strong>not</strong> sell medicines, diagnostics kits, or emergency ambulance services. For emergencies call <strong>112</strong> / <strong>108</strong>.</p>
+    </section>
+
+    <section class="lk-section" id="pricing" aria-labelledby="price-title">
+      <h2 id="price-title">Transparent consultation pricing (INR)</h2>
+      <p>Each doctor sets their own consultation fee. Patients always see the fee in Indian Rupees (₹) before paying. Sample published fees on LavKare:</p>
+      <div class="lk-price-grid" role="list">
+        <article class="lk-price" role="listitem">
+          <h3>Online video consult</h3>
+          <p class="lk-rupee">₹199 – ₹999</p>
+          <p>Typical general physician / specialist teleconsultation fee range (doctor-set).</p>
+        </article>
+        <article class="lk-price" role="listitem">
+          <h3>In-clinic OPD</h3>
+          <p class="lk-rupee">₹149 – ₹800</p>
+          <p>Typical walk-in / booked clinic visit fee range (doctor-set).</p>
+        </article>
+        <article class="lk-price" role="listitem">
+          <h3>Follow-up</h3>
+          <p class="lk-rupee">₹99 – ₹499</p>
+          <p>Where offered by the treating doctor for a related follow-up visit.</p>
+        </article>
+      </div>
+      <p class="lk-note">Exact payable amount is shown at booking with the doctor’s UPI ID and booking reference before you pay.</p>
+    </section>
+
+    <section class="lk-section" id="merchant" aria-labelledby="merchant-title">
+      <h2 id="merchant-title">Legal merchant &amp; support</h2>
+      <p><strong>LavKare</strong> is operated by <strong>JATIN PRATAP SINGH</strong> (Sole Proprietorship).</p>
+      <ul>
+        <li>Support email: <a href="mailto:jatinpratapsingh123@gmail.com">jatinpratapsingh123@gmail.com</a></li>
+        <li>Support phone: <a href="tel:+917905104118">+91 7905104118</a> / <strong>7905104118</strong></li>
+        <li>Udyam: <strong>UDYAM-UP-29-0271619</strong></li>
+        <li>Address: L-1206, Urban Royale Aditya World City, Block NH-24, Aditya World City Road, Shahpur Bamheta, Ghaziabad, Uttar Pradesh - 201002</li>
+      </ul>
+    </section>
+  </main>
+
+  <footer class="lk-site-foot">
+    <div class="lk-site-foot-inner">
+      <p><strong>LavKare</strong> — Operated by <strong>JATIN PRATAP SINGH</strong> (Sole Proprietorship)</p>
+      <p>Support Email: <a href="mailto:jatinpratapsingh123@gmail.com">jatinpratapsingh123@gmail.com</a></p>
+      <p>Support Phone: <a href="tel:+917905104118">+91 7905104118</a></p>
+      <p>Udyam <strong>UDYAM-UP-29-0271619</strong> · L-1206, Urban Royale Aditya World City, Block NH-24, Aditya World City Road, Shahpur Bamheta, Ghaziabad, Uttar Pradesh - 201002</p>
+      <p class="lk-foot-links">
+        <a href="/contact">Contact Us</a>
+        <a href="/terms">Terms &amp; Conditions</a>
+        <a href="/privacy">Privacy Policy</a>
+        <a href="/refund">Refund &amp; Cancellation Policy</a>
+        <a href="/disclaimer">Medical Disclaimer</a>
+      </p>
+      <p class="lk-copy">© <span id="y"></span> LavKare · JATIN PRATAP SINGH</p>
+    </div>
+  </footer>
+  <script>document.getElementById('y').textContent = new Date().getFullYear();</script>
 </body>
 </html>
