@@ -1,7 +1,7 @@
 /* LavKare PWA — shell cache + Web Push
- * v5: network-first for HTML/navigation so homepage is never stuck on an old /→/login redirect.
+ * v6: network-first HTML; Cashfree payment-status + payouts UI.
  */
-const CACHE = 'lavkare-shell-v5';
+const CACHE = 'lavkare-shell-v6';
 const PRECACHE = [
   '/assets/legal.css',
   '/assets/landing.css',

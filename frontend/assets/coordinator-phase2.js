@@ -25,6 +25,7 @@
     ui: { tab: 'desk', showWalkIn: false },
     pendingDoctors: [],
     linkedDoctors: [],
+    payouts: { doctors: [], totals: { unpaidToDoctors: 0, platformCommission: 0, settled: 0 } },
     shared: {
       doctorName: '',
       doctorId: 'LK-DOC-8492',
@@ -153,6 +154,13 @@
         S.requests = req.requests;
         saveCoordinator();
       }
+      const payouts = await LavKareAPI.listCoordinatorPayouts().catch(() => null);
+      if (payouts) {
+        S.payouts = {
+          doctors: payouts.doctors || [],
+          totals: payouts.totals || { unpaidToDoctors: 0, platformCommission: 0, settled: 0 },
+        };
+      }
     } catch (err) {
       if (err.status === 401) {
         LavKareAPI.clearSession();
@@ -220,8 +228,51 @@
       req: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h16v16H4z"/><path d="M8 9h8M8 13h8"/></svg>',
       slot: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18"/></svg>',
       approve: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>',
+      pay: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 1v22"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>',
     };
     return m[name] || '';
+  }
+
+  function inr(n) {
+    return '₹' + Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 });
+  }
+
+  function payoutsView() {
+    const t = S.payouts.totals || {};
+    const docs = S.payouts.doctors || [];
+    return `
+      <p class="co-eyebrow">Manual UPI settlements</p>
+      <h1 class="co-h1">Doctor Payouts</h1>
+      <p class="co-fine" style="margin-bottom:12px">Patient fees settle via Cashfree. Pay doctors from the LavKare UPI account and record the UTR here.</p>
+      <div class="co-strip" style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-bottom:14px">
+        <div class="co-card"><div class="co-fine">Total Unpaid to Doctors</div><strong style="font-size:22px">${esc(inr(t.unpaidToDoctors))}</strong></div>
+        <div class="co-card"><div class="co-fine">Platform Commission Earned</div><strong style="font-size:22px">${esc(inr(t.platformCommission))}</strong></div>
+        <div class="co-card"><div class="co-fine">Total Settled</div><strong style="font-size:22px">${esc(inr(t.settled))}</strong></div>
+      </div>
+      <div class="co-list">${docs.length ? docs.map((d) => `
+        <div class="co-card co-stack">
+          <div class="co-between">
+            <strong>${esc(d.doctorName)}</strong>
+            <span class="co-pill ${d.unpaidCount ? 'warn' : 'ok'}">${d.unpaidCount ? d.unpaidCount + ' unpaid' : 'cleared'}</span>
+          </div>
+          <div class="co-fine">UPI <strong>${esc(d.upiId || '—')}</strong>
+            ${d.upiId ? `<button class="co-btn sm secondary" data-act="copy-upi" data-upi="${esc(d.upiId)}" type="button">Copy UPI</button>` : ''}
+          </div>
+          <div class="co-fine">Net owed ${esc(inr(d.netPayable))} · Platform fee (pending) ${esc(inr(d.platformFeeTotal))} · Settled ${esc(inr(d.settledNet))}</div>
+          ${d.unpaidCount ? `<button class="co-btn sm" data-act="mark-paid" data-doctor="${esc(d.doctorId)}">Mark Paid</button>` : ''}
+          <details>
+            <summary class="co-fine">Payout items (${(d.items || []).length})</summary>
+            <div class="co-fine" style="margin-top:8px">${(d.items || []).map((it) => `
+              <div style="padding:6px 0;border-top:1px solid rgba(15,23,42,.08)">
+                ${esc(it.status)} · net ${esc(inr(it.doctorNetAmount))} · gross ${esc(inr(it.grossAmount))}
+                ${it.payoutUtr ? ` · UTR ${esc(it.payoutUtr)}` : ''}
+              </div>`).join('') || 'None'}
+            </div>
+          </details>
+        </div>`).join('') : '<div class="co-card"><p class="co-fine" style="margin:0">No Cashfree settlements yet. Paid consultations will appear here for doctor payouts.</p></div>'}
+      </div>
+      ${complianceFooter()}
+    `;
   }
 
   function approvalsView() {
@@ -463,6 +514,7 @@
             ${navBtn('desk','Desk',icon('desk'))}
             ${navBtn('approvals','Approvals',icon('approve'))}
             ${navBtn('requests','Requests',icon('req'))}
+            ${navBtn('payouts','Payouts',icon('pay'))}
             ${navBtn('slots','Slots',icon('slot'))}
           </nav>
           <main class="co-main">
@@ -470,7 +522,8 @@
               ${S.ui.tab === 'desk' ? liveDeskView()
                 : S.ui.tab === 'approvals' ? approvalsView()
                   : S.ui.tab === 'requests' ? requestsView()
-                    : slotsView()}
+                    : S.ui.tab === 'payouts' ? payoutsView()
+                      : slotsView()}
             </section>
           </main>
         </div>
@@ -478,6 +531,7 @@
           ${navBtn('desk','Desk',icon('desk'))}
           ${navBtn('approvals','Approvals',icon('approve'))}
           ${navBtn('requests','Requests',icon('req'))}
+          ${navBtn('payouts','Payouts',icon('pay'))}
           ${navBtn('slots','Slots',icon('slot'))}
         </nav>
       </div>
@@ -524,6 +578,37 @@
     const id = b.getAttribute('data-id');
 
     if (act === 'tab') { S.ui.tab = b.getAttribute('data-v'); render(); return; }
+    if (act === 'copy-upi') {
+      const upi = b.getAttribute('data-upi') || '';
+      (async () => {
+        try { await navigator.clipboard.writeText(upi); toast('UPI ID copied'); }
+        catch (_) { toast(upi); }
+      })();
+      return;
+    }
+    if (act === 'mark-paid') {
+      const doctorId = b.getAttribute('data-doctor');
+      const doc = (S.payouts.doctors || []).find((d) => d.doctorId === doctorId);
+      if (!doc) return;
+      const pendingIds = (doc.items || []).filter((it) => it.status === 'pending').map((it) => it.id);
+      if (!pendingIds.length) return toast('Nothing pending');
+      const utr = prompt(`Enter UPI UTR after paying ${doc.doctorName} ${inr(doc.netPayable)} to ${doc.upiId || 'their UPI'}`, '');
+      if (!utr || String(utr).trim().length < 6) return toast('Valid UTR required');
+      (async () => {
+        try {
+          const res = await LavKareAPI.settleCoordinatorPayouts(pendingIds, String(utr).trim());
+          S.payouts = {
+            doctors: res.doctors || [],
+            totals: res.totals || S.payouts.totals,
+          };
+          toast('Marked paid');
+          render();
+        } catch (err) {
+          toast(err.message || 'Settle failed');
+        }
+      })();
+      return;
+    }
     if (act === 'approve-doc' || act === 'reject-doc') {
       const status = act === 'approve-doc' ? 'approved' : 'rejected';
       (async () => {

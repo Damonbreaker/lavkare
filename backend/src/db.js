@@ -12,6 +12,7 @@ const mem = {
   prescriptions: [],
   consents: [],
   push_subscriptions: [],
+  doctor_payouts: [],
   clinic_state: null,
   audit_events: [],
 };
@@ -179,6 +180,23 @@ async function migrate() {
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
+
+    CREATE TABLE IF NOT EXISTS doctor_payouts (
+      id TEXT PRIMARY KEY,
+      appointment_id TEXT NOT NULL UNIQUE,
+      doctor_id TEXT NOT NULL,
+      gross_amount NUMERIC(12,2) NOT NULL DEFAULT 0,
+      platform_fee NUMERIC(12,2) NOT NULL DEFAULT 0,
+      doctor_net_amount NUMERIC(12,2) NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'pending'
+        CHECK (status IN ('pending','paid')),
+      payout_utr TEXT DEFAULT '',
+      paid_at TIMESTAMPTZ,
+      cf_payment_id TEXT DEFAULT '',
+      cashfree_order_id TEXT DEFAULT '',
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
   `);
 
   // Widen consent_type check for newer declaration types
@@ -232,10 +250,15 @@ async function migrate() {
     ['delay_minutes', 'INT NOT NULL DEFAULT 0'],
     ['delay_note', "TEXT DEFAULT ''"],
     ['meet_released_at', 'TIMESTAMPTZ'],
+    ['cashfree_order_id', 'TEXT'],
+    ['cf_payment_id', "TEXT DEFAULT ''"],
+    ['payment_provider', "TEXT DEFAULT ''"],
   ];
   for (const [col, typ] of apptCols) {
     await query(`ALTER TABLE appointments ADD COLUMN IF NOT EXISTS ${col} ${typ}`);
   }
+  await query(`CREATE INDEX IF NOT EXISTS appointments_cashfree_order_idx ON appointments (cashfree_order_id) WHERE cashfree_order_id IS NOT NULL`);
+  await query(`CREATE INDEX IF NOT EXISTS doctor_payouts_doctor_status_idx ON doctor_payouts (doctor_id, status)`);
   // Migrate checked_in_at from TEXT → TIMESTAMPTZ if needed (best-effort)
   try {
     await query(`
@@ -358,6 +381,9 @@ function mapApptRow(r, opts = {}) {
     hasReports: !!r.has_reports,
     labs: r.labs || [],
     reportNote: r.report_note || '',
+    cashfreeOrderId: r.cashfree_order_id || '',
+    cfPaymentId: r.cf_payment_id || '',
+    paymentProvider: r.payment_provider || '',
   };
 }
 
@@ -1492,6 +1518,318 @@ async function savePrescription(rx, actor) {
   return rx;
 }
 
+async function findAppointmentByCashfreeOrderId(orderId) {
+  if (!orderId) return null;
+  if (usingMemory) {
+    return mem.appointments.find((a) => a.cashfree_order_id === orderId || a.cashfreeOrderId === orderId) || null;
+  }
+  const res = await query('SELECT * FROM appointments WHERE cashfree_order_id=$1 LIMIT 1', [orderId]);
+  return res.rows[0] || null;
+}
+
+async function setCashfreeOrderId(appointmentId, orderId) {
+  if (usingMemory) {
+    const a = mem.appointments.find((x) => x.id === appointmentId);
+    if (a) {
+      a.cashfree_order_id = orderId;
+      a.cashfreeOrderId = orderId;
+      a.payment_provider = 'cashfree';
+    }
+    return a;
+  }
+  await query(
+    `UPDATE appointments SET cashfree_order_id=$2, payment_provider='cashfree', updated_at=NOW() WHERE id=$1`,
+    [appointmentId, orderId]
+  );
+  return getAppointmentRaw(appointmentId);
+}
+
+/**
+ * Idempotent: mark appointment paid via Cashfree, unlock Meet, create doctor_payouts row.
+ */
+async function settleCashfreePayment({
+  appointmentId,
+  orderId,
+  cfPaymentId,
+  platformFeePercent,
+  actor,
+}) {
+  const { PLATFORM_FEE_PERCENT } = require('./config');
+  const pct = platformFeePercent != null ? Number(platformFeePercent) : PLATFORM_FEE_PERCENT;
+  let raw = appointmentId
+    ? await getAppointmentRaw(appointmentId)
+    : await findAppointmentByCashfreeOrderId(orderId);
+  if (!raw && orderId) raw = await findAppointmentByCashfreeOrderId(orderId);
+  if (!raw) {
+    const err = new Error('Appointment not found for Cashfree order');
+    err.status = 404;
+    throw err;
+  }
+
+  const id = raw.id;
+  const doctorId = raw.doctor_user_id || raw.doctorUserId;
+  const gross = Number(raw.fee_amount != null ? raw.fee_amount : raw.feeAmount) || 0;
+  const platformFee = Math.round((gross * (Number(pct) || 15)) * 100) / 100;
+  const net = Math.round((gross - platformFee) * 100) / 100;
+  const alreadyPaid = (raw.payment_status || raw.paymentStatus) === 'verified';
+
+  let meetLink = raw.meet_link || raw.meetLink || '';
+  if (!meetLink && doctorId) {
+    const doctor = await findUserById(doctorId);
+    meetLink = doctor?.default_meet_url || '';
+  }
+  const meetReleasedAt = raw.meet_released_at || raw.meetReleasedAt || new Date().toISOString();
+
+  if (usingMemory) {
+    const a = mem.appointments.find((x) => x.id === id);
+    if (a) {
+      a.payment_status = 'verified';
+      a.paymentStatus = 'verified';
+      a.status = a.status === 'pending_payment' || a.status === 'under_verification' ? 'confirmed' : a.status;
+      a.cashfree_order_id = orderId || a.cashfree_order_id;
+      a.cf_payment_id = cfPaymentId || a.cf_payment_id || '';
+      a.payment_provider = 'cashfree';
+      a.utr_number = a.utr_number || cfPaymentId || '';
+      a.meet_link = meetLink;
+      a.meetLink = meetLink;
+      a.meet_released_at = meetReleasedAt;
+      a.meetReleasedAt = meetReleasedAt;
+    }
+    if (!mem.doctor_payouts.find((p) => p.appointment_id === id)) {
+      mem.doctor_payouts.push({
+        id: uid('payout'),
+        appointment_id: id,
+        doctor_id: doctorId,
+        gross_amount: gross,
+        platform_fee: platformFee,
+        doctor_net_amount: net,
+        status: 'pending',
+        payout_utr: '',
+        paid_at: null,
+        cf_payment_id: cfPaymentId || '',
+        cashfree_order_id: orderId || '',
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      });
+    }
+  } else {
+    await query(
+      `UPDATE appointments SET
+         payment_status='verified',
+         status=CASE WHEN status IN ('pending_payment','under_verification','unpaid') THEN 'confirmed' ELSE status END,
+         cashfree_order_id=COALESCE($2, cashfree_order_id),
+         cf_payment_id=COALESCE(NULLIF($3,''), cf_payment_id),
+         payment_provider='cashfree',
+         utr_number=CASE WHEN utr_number IS NULL OR utr_number='' THEN COALESCE($3,'') ELSE utr_number END,
+         meet_link=CASE WHEN meet_link IS NULL OR meet_link='' THEN $4 ELSE meet_link END,
+         meet_released_at=COALESCE(meet_released_at, $5::timestamptz),
+         updated_at=NOW()
+       WHERE id=$1`,
+      [id, orderId || null, cfPaymentId || '', meetLink || '', meetReleasedAt]
+    );
+    await query(
+      `INSERT INTO doctor_payouts (
+         id, appointment_id, doctor_id, gross_amount, platform_fee, doctor_net_amount,
+         status, cf_payment_id, cashfree_order_id
+       ) VALUES ($1,$2,$3,$4,$5,$6,'pending',$7,$8)
+       ON CONFLICT (appointment_id) DO NOTHING`,
+      [uid('payout'), id, doctorId, gross, platformFee, net, cfPaymentId || '', orderId || '']
+    );
+  }
+
+  await audit(actor || { id: 'cashfree', role: 'system' }, 'payment.cashfree.settled', {
+    appointmentId: id,
+    orderId,
+    cfPaymentId,
+    alreadyPaid,
+    gross,
+    platformFee,
+    net,
+  });
+
+  return getAppointment(id, 'patient');
+}
+
+async function listPayoutsGrouped() {
+  if (usingMemory) {
+    const byDoctor = new Map();
+    for (const p of mem.doctor_payouts) {
+      const doc = await findUserById(p.doctor_id);
+      if (!byDoctor.has(p.doctor_id)) {
+        byDoctor.set(p.doctor_id, {
+          doctorId: p.doctor_id,
+          doctorName: doc?.name || 'Doctor',
+          upiId: doc?.upi_id || '',
+          unpaidCount: 0,
+          paidCount: 0,
+          grossTotal: 0,
+          platformFeeTotal: 0,
+          platformFeeEarned: 0,
+          netPayable: 0,
+          settledNet: 0,
+          items: [],
+        });
+      }
+      const g = byDoctor.get(p.doctor_id);
+      const item = {
+        id: p.id,
+        appointmentId: p.appointment_id,
+        grossAmount: Number(p.gross_amount),
+        platformFee: Number(p.platform_fee),
+        doctorNetAmount: Number(p.doctor_net_amount),
+        status: p.status,
+        payoutUtr: p.payout_utr || '',
+        paidAt: p.paid_at || null,
+        cashfreeOrderId: p.cashfree_order_id || '',
+        cfPaymentId: p.cf_payment_id || '',
+        createdAt: p.created_at,
+      };
+      g.items.push(item);
+      g.platformFeeEarned += item.platformFee;
+      if (p.status === 'pending') {
+        g.unpaidCount += 1;
+        g.grossTotal += item.grossAmount;
+        g.platformFeeTotal += item.platformFee;
+        g.netPayable += item.doctorNetAmount;
+      } else {
+        g.paidCount += 1;
+        g.settledNet += item.doctorNetAmount;
+      }
+    }
+    return [...byDoctor.values()];
+  }
+
+  const res = await query(
+    `SELECT p.*, u.name AS doctor_name, u.upi_id
+     FROM doctor_payouts p
+     LEFT JOIN users u ON u.id = p.doctor_id
+     ORDER BY p.created_at DESC`
+  );
+  const byDoctor = new Map();
+  for (const row of res.rows) {
+    if (!byDoctor.has(row.doctor_id)) {
+      byDoctor.set(row.doctor_id, {
+        doctorId: row.doctor_id,
+        doctorName: row.doctor_name || 'Doctor',
+        upiId: row.upi_id || '',
+        unpaidCount: 0,
+        paidCount: 0,
+        grossTotal: 0,
+        platformFeeTotal: 0,
+        platformFeeEarned: 0,
+        netPayable: 0,
+        settledNet: 0,
+        items: [],
+      });
+    }
+    const g = byDoctor.get(row.doctor_id);
+    const item = {
+      id: row.id,
+      appointmentId: row.appointment_id,
+      grossAmount: Number(row.gross_amount),
+      platformFee: Number(row.platform_fee),
+      doctorNetAmount: Number(row.doctor_net_amount),
+      status: row.status,
+      payoutUtr: row.payout_utr || '',
+      paidAt: row.paid_at || null,
+      cashfreeOrderId: row.cashfree_order_id || '',
+      cfPaymentId: row.cf_payment_id || '',
+      createdAt: row.created_at,
+    };
+    g.items.push(item);
+    g.platformFeeEarned += item.platformFee;
+    if (row.status === 'pending') {
+      g.unpaidCount += 1;
+      g.grossTotal += item.grossAmount;
+      g.platformFeeTotal += item.platformFee;
+      g.netPayable += item.doctorNetAmount;
+    } else {
+      g.paidCount += 1;
+      g.settledNet += item.doctorNetAmount;
+    }
+  }
+  return [...byDoctor.values()];
+}
+
+async function settleDoctorPayouts(payoutIds, payoutUtr, actor) {
+  const ids = Array.isArray(payoutIds) ? payoutIds.filter(Boolean) : [];
+  const utr = String(payoutUtr || '').trim();
+  if (!ids.length || !utr) {
+    const err = new Error('payout_ids and payout_utr are required');
+    err.status = 400;
+    throw err;
+  }
+  const now = new Date().toISOString();
+  if (usingMemory) {
+    for (const p of mem.doctor_payouts) {
+      if (ids.includes(p.id)) {
+        p.status = 'paid';
+        p.payout_utr = utr;
+        p.paid_at = now;
+        p.updated_at = now;
+      }
+    }
+  } else {
+    await query(
+      `UPDATE doctor_payouts
+       SET status='paid', payout_utr=$2, paid_at=NOW(), updated_at=NOW()
+       WHERE id = ANY($1::text[]) AND status='pending'`,
+      [ids, utr]
+    );
+  }
+  await audit(actor, 'payouts.settle', { payoutIds: ids, payoutUtr: utr });
+  return listPayoutsGrouped();
+}
+
+async function listDoctorEarnings(doctorId) {
+  if (usingMemory) {
+    const items = mem.doctor_payouts.filter((p) => p.doctor_id === doctorId);
+    const pending = items.filter((p) => p.status === 'pending');
+    const paid = items.filter((p) => p.status === 'paid');
+    return {
+      pendingCount: pending.length,
+      settledCount: paid.length,
+      pendingNet: pending.reduce((s, p) => s + Number(p.doctor_net_amount), 0),
+      settledNet: paid.reduce((s, p) => s + Number(p.doctor_net_amount), 0),
+      items: items.map((p) => ({
+        id: p.id,
+        appointmentId: p.appointment_id,
+        grossAmount: Number(p.gross_amount),
+        platformFee: Number(p.platform_fee),
+        doctorNetAmount: Number(p.doctor_net_amount),
+        status: p.status,
+        payoutUtr: p.payout_utr || '',
+        paidAt: p.paid_at || null,
+        createdAt: p.created_at,
+      })),
+    };
+  }
+  const res = await query(
+    `SELECT * FROM doctor_payouts WHERE doctor_id=$1 ORDER BY created_at DESC`,
+    [doctorId]
+  );
+  const items = res.rows.map((row) => ({
+    id: row.id,
+    appointmentId: row.appointment_id,
+    grossAmount: Number(row.gross_amount),
+    platformFee: Number(row.platform_fee),
+    doctorNetAmount: Number(row.doctor_net_amount),
+    status: row.status,
+    payoutUtr: row.payout_utr || '',
+    paidAt: row.paid_at || null,
+    createdAt: row.created_at,
+  }));
+  const pending = items.filter((p) => p.status === 'pending');
+  const paid = items.filter((p) => p.status === 'paid');
+  return {
+    pendingCount: pending.length,
+    settledCount: paid.length,
+    pendingNet: pending.reduce((s, p) => s + p.doctorNetAmount, 0),
+    settledNet: paid.reduce((s, p) => s + p.doctorNetAmount, 0),
+    items,
+  };
+}
+
 module.exports = {
   initDb,
   useMemory,
@@ -1533,6 +1871,12 @@ module.exports = {
   upsertBookingRequest,
   patchBookingRequest,
   savePrescription,
+  findAppointmentByCashfreeOrderId,
+  setCashfreeOrderId,
+  settleCashfreePayment,
+  listPayoutsGrouped,
+  settleDoctorPayouts,
+  listDoctorEarnings,
   uid,
   bookingRef,
 };

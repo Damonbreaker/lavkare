@@ -297,6 +297,13 @@
       appointments: [],
       prescriptions: [],
       linkedCoordinators: [],
+      earnings: {
+        pendingCount: 0,
+        settledCount: 0,
+        pendingNet: 0,
+        settledNet: 0,
+        items: [],
+      },
       ui: {
         tab: 'home',
         profileSub: 'identity',
@@ -419,6 +426,9 @@
 
       const ap = await LavKareAPI.listAppointments();
       if (ap && Array.isArray(ap.appointments)) S.appointments = ap.appointments;
+
+      const earnings = await LavKareAPI.doctorEarnings().catch(() => null);
+      if (earnings) S.earnings = earnings;
 
       const state = await LavKareAPI.getClinicState().catch(() => null);
       if (state) {
@@ -609,6 +619,27 @@
   }
 
   /* —— Views —— */
+  function earningsCardHTML() {
+    const e = S.earnings || {};
+    const pending = Number(e.pendingNet || 0);
+    const settled = Number(e.settledNet || 0);
+    const recent = (e.items || []).slice(0, 5);
+    return `
+      <div class="dk-card" style="margin-top:14px">
+        <div class="dk-between"><strong>Earnings &amp; Payouts</strong><span class="dk-fine">Read-only</span></div>
+        <div class="dk-strip" style="margin-top:10px">
+          <div class="dk-stat"><b>₹${esc(pending.toLocaleString('en-IN'))}</b><span>Pending (${esc(e.pendingCount || 0)})</span></div>
+          <div class="dk-stat"><b>₹${esc(settled.toLocaleString('en-IN'))}</b><span>Settled (${esc(e.settledCount || 0)})</span></div>
+        </div>
+        <p class="dk-fine" style="margin:10px 0 0">LavKare settles doctor payouts manually to your saved UPI. UTR references appear after the coordinator marks a batch paid.</p>
+        ${recent.length ? `<div class="dk-fine" style="margin-top:10px">${recent.map((it) => `
+          <div style="padding:6px 0;border-top:1px solid rgba(15,23,42,.08)">
+            ${esc(it.status === 'paid' ? 'Settled' : 'Pending')} · ₹${esc(Number(it.doctorNetAmount || 0).toLocaleString('en-IN'))}
+            ${it.payoutUtr ? ` · UTR ${esc(it.payoutUtr)}` : ''}
+          </div>`).join('')}</div>` : ''}
+      </div>`;
+  }
+
   function renderHome() {
     const st = todayStats();
     const next = st.next;
@@ -620,6 +651,7 @@
         <strong>Registration ${esc(S.profile.verificationStatus)}</strong>
         <p class="dk-fine" style="margin:6px 0 0">A coordinator must approve your NMC/State registration before prescriptions and clinical AI unlock. You can still set UPI fees and profile details.</p>
       </div>` : ''}
+      ${earningsCardHTML()}
       <div class="dk-strip" style="margin-top:14px">
         <div class="dk-stat"><b>${st.upcoming}</b><span>Upcoming</span></div>
         <div class="dk-stat"><b>${st.completed}</b><span>Completed</span></div>

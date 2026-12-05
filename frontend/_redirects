@@ -3,6 +3,7 @@
 /patient     /patient/      301
 /coordinator /coordinator/  301
 /login       /login/        301
+/payment-status /payment-status/ 301
 /frontdesk   /coordinator/  301
 /frontdesk/* /coordinator/:splat 301
 /front-desk  /coordinator/  301

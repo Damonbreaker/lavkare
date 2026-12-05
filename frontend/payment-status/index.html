@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Payment status — LavKare</title>
+<meta name="theme-color" content="#F1F5F7">
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/patient-portal.css">
+</head>
+<body class="pt-body">
+  <div class="pt-shell">
+    <div class="pt-top">
+      <a href="/"><img src="/assets/lavkare-logo.svg" alt="LavKare"></a>
+      <div class="who">Payment status</div>
+    </div>
+    <div id="psRoot" class="pt-card">
+      <p class="pt-fine">Confirming your Cashfree payment…</p>
+    </div>
+  </div>
+  <script src="/assets/api-client.js"></script>
+  <script>
+    (function () {
+      const root = document.getElementById('psRoot');
+      const params = new URLSearchParams(location.search);
+      const orderId = params.get('order_id') || params.get('orderId') || '';
+
+      function esc(s) {
+        return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+      }
+
+      async function run() {
+        if (!LavKareAPI.isLoggedIn()) {
+          const next = encodeURIComponent(location.pathname + location.search);
+          location.replace('/login/?role=patient&next=' + next);
+          return;
+        }
+        if (!orderId) {
+          root.innerHTML = `<h1 class="pt-h1">Missing order</h1><p class="pt-sub">No order_id in the URL.</p>
+            <a class="pt-btn" href="/patient/">Back to patient portal</a>`;
+          return;
+        }
+        try {
+          const data = await LavKareAPI.verifyCashfreeOrder(orderId);
+          const a = data.appointment || {};
+          const paid = !!data.paid || a.paymentStatus === 'verified';
+          const meet = a.meetAvailable && a.meetLink
+            ? `<a class="pt-btn" href="${esc(a.meetLink)}" target="_blank" rel="noopener">Join Google Meet</a>`
+            : (paid && String(a.mode || '').includes('Online')
+              ? `<p class="pt-fine">Meet link will appear when available in Visits.</p>`
+              : '');
+          root.innerHTML = `
+            <h1 class="pt-h1">${paid ? 'Payment confirmed' : 'Payment status'}</h1>
+            <p class="pt-sub">Cashfree order <strong>${esc(orderId)}</strong> · ${esc(data.order_status || '—')}</p>
+            <div class="pt-fine">Ref ${esc(a.bookingRef || '—')} · ${esc(a.date || '')} ${esc(a.time || '')} · ${esc(a.mode || '')}</div>
+            <div class="pt-fine" style="margin-top:8px">Fee ₹${esc(a.feeAmount || 0)} · Status ${esc(a.paymentStatus || '—')}</div>
+            <div style="margin-top:16px;display:grid;gap:10px">
+              ${meet}
+              <a class="pt-btn secondary" href="/patient/">Open patient portal</a>
+            </div>`;
+        } catch (err) {
+          root.innerHTML = `<h1 class="pt-h1">Could not verify</h1>
+            <p class="pt-sub">${esc(err.message || 'Verification failed')}</p>
+            <a class="pt-btn" href="/patient/">Back to patient portal</a>`;
+        }
+      }
+      run();
+    })();
+  </script>
+</body>
+</html>

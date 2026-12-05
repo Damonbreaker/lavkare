@@ -2,7 +2,7 @@
 
 const express = require('express');
 const cors = require('cors');
-const { PORT, isAllowedOrigin, NODE_ENV, assertSecureJwt } = require('./config');
+const { PORT, isAllowedOrigin, NODE_ENV, assertSecureJwt, CASHFREE_ENV } = require('./config');
 const db = require('./db');
 const authRoutes = require('./routes/auth');
 const clinicRoutes = require('./routes/clinic');
@@ -10,7 +10,10 @@ const clinicalAiRoutes = require('./routes/clinical-ai');
 const appointmentsRoutes = require('./routes/appointments');
 const doctorsRoutes = require('./routes/doctors');
 const pushRoutes = require('./routes/push');
+const { router: paymentsRoutes, cashfreeWebhookHandler } = require('./routes/payments');
+const payoutsRoutes = require('./routes/payouts');
 const push = require('./push');
+const cashfree = require('./cashfree');
 
 async function main() {
   assertSecureJwt();
@@ -24,6 +27,14 @@ async function main() {
 
   const app = express();
   app.disable('x-powered-by');
+
+  // Cashfree webhook needs raw body for HMAC (mount before json parser)
+  app.post(
+    ['/api/payments/cashfree/webhook', '/v1/payments/cashfree/webhook'],
+    express.raw({ type: '*/*', limit: '2mb' }),
+    cashfreeWebhookHandler
+  );
+
   app.use(express.json({ limit: '4mb' }));
   app.use(
     cors({
@@ -38,9 +49,9 @@ async function main() {
   const healthPayload = () => ({
     ok: true,
     store: db.useMemory() ? 'memory' : 'postgres',
+    cashfree: cashfree.cashfreeConfigured() ? CASHFREE_ENV : 'unconfigured',
     ts: Date.now(),
   });
-  // /api/health is the preferred probe (some corp proxies block bare /healthz)
   app.get(['/healthz', '/api/health', '/readyz'], (_req, res) => {
     res.json(healthPayload());
   });
@@ -56,6 +67,9 @@ async function main() {
         '/api/doctors',
         '/api/appointments',
         '/api/appointments/book',
+        '/api/payments/cashfree/create-order',
+        '/api/payments/cashfree/webhook',
+        '/api/coordinator/payouts',
         '/api/clinical-ai',
       ],
     });
@@ -63,19 +77,25 @@ async function main() {
 
   app.use('/api/auth', authRoutes);
   app.use('/api/doctors', doctorsRoutes);
+  app.use('/api/doctors', payoutsRoutes); // /me/earnings
   app.use('/api/appointments', appointmentsRoutes);
   app.use('/api/clinical-ai', clinicalAiRoutes);
   app.use('/api/push', pushRoutes);
   app.use('/api/clinic', clinicRoutes);
+  app.use('/api/payments', paymentsRoutes);
+  app.use('/api/coordinator', payoutsRoutes);
   // Legacy aliases (must stay after /api/push so authRequired does not block VAPID)
   app.use('/api', clinicRoutes);
 
   app.use('/v1/auth', authRoutes);
   app.use('/v1/doctors', doctorsRoutes);
+  app.use('/v1/doctors', payoutsRoutes);
   app.use('/v1/appointments', appointmentsRoutes);
   app.use('/v1/clinical-ai', clinicalAiRoutes);
   app.use('/v1/push', pushRoutes);
   app.use('/v1/clinic', clinicRoutes);
+  app.use('/v1/payments', paymentsRoutes);
+  app.use('/v1/coordinator', payoutsRoutes);
   app.use('/v1', clinicRoutes);
 
   app.use((err, _req, res, _next) => {
@@ -87,7 +107,9 @@ async function main() {
   });
 
   app.listen(PORT, () => {
-    console.log(`[lavkare-api] listening on :${PORT} store=${db.useMemory() ? 'memory' : 'postgres'} env=${NODE_ENV}`);
+    console.log(
+      `[lavkare-api] listening on :${PORT} store=${db.useMemory() ? 'memory' : 'postgres'} env=${NODE_ENV} cashfree=${cashfree.cashfreeConfigured() ? CASHFREE_ENV : 'off'}`
+    );
   });
 }
 

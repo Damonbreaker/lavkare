@@ -80,7 +80,13 @@ ensure_vapid() {
 ensure_vapid
 VAPID_SUBJECT="${VAPID_SUBJECT:-mailto:jatinpratapsingh123@gmail.com}"
 
-# Persist secrets (never commit — gitignored)
+# Persist secrets (never commit — gitignored). Preserve Cashfree keys if already set.
+CASHFREE_APP_ID="${CASHFREE_APP_ID:-}"
+CASHFREE_SECRET_KEY="${CASHFREE_SECRET_KEY:-}"
+CASHFREE_ENV="${CASHFREE_ENV:-PRODUCTION}"
+CASHFREE_API_VERSION="${CASHFREE_API_VERSION:-2023-08-01}"
+PLATFORM_FEE_PERCENT="${PLATFORM_FEE_PERCENT:-15}"
+FRONTEND_ORIGIN="${FRONTEND_ORIGIN:-https://lavkare.in}"
 umask 077
 cat > "$SECRETS_FILE" <<EOF
 # LavKare deploy secrets — DO NOT COMMIT
@@ -93,9 +99,18 @@ VAPID_PUBLIC_KEY=${VAPID_PUBLIC_KEY}
 VAPID_PRIVATE_KEY=${VAPID_PRIVATE_KEY}
 VAPID_SUBJECT=${VAPID_SUBJECT}
 CORS_ORIGINS=${CORS_ORIGINS}
+FRONTEND_ORIGIN=${FRONTEND_ORIGIN}
+CASHFREE_ENV=${CASHFREE_ENV}
+CASHFREE_API_VERSION=${CASHFREE_API_VERSION}
+PLATFORM_FEE_PERCENT=${PLATFORM_FEE_PERCENT}
+CASHFREE_APP_ID=${CASHFREE_APP_ID}
+CASHFREE_SECRET_KEY=${CASHFREE_SECRET_KEY}
 EOF
 chmod 600 "$SECRETS_FILE"
 info "Secrets saved to .deploy-secrets/lavkare.env (chmod 600)"
+if [[ -z "$CASHFREE_APP_ID" || -z "$CASHFREE_SECRET_KEY" ]]; then
+  echo "NOTE: Add CASHFREE_APP_ID and CASHFREE_SECRET_KEY to .deploy-secrets/lavkare.env before live checkout works."
+fi
 
 info "Setting gcloud project to ${PROJECT_ID}"
 gcloud config set project "$PROJECT_ID" >/dev/null
@@ -114,6 +129,7 @@ export PROJECT_ID REGION SERVICE
 export JWT_SECRET SQL_PASS
 export VAPID_PUBLIC_KEY VAPID_PRIVATE_KEY VAPID_SUBJECT
 export CORS_ORIGINS
+export FRONTEND_ORIGIN CASHFREE_APP_ID CASHFREE_SECRET_KEY CASHFREE_ENV CASHFREE_API_VERSION PLATFORM_FEE_PERCENT
 export GEMINI_API_KEY="${GEMINI_API_KEY:-}"
 
 info "Deploying Cloud SQL + Cloud Run via deploy-cloudrun.sh"

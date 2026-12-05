@@ -109,6 +109,27 @@
     submitPayment(id, body) {
       return this.request('/api/appointments/' + encodeURIComponent(id) + '/payment', { method: 'POST', body });
     },
+    createCashfreeOrder(appointmentId) {
+      return this.request('/api/payments/cashfree/create-order', {
+        method: 'POST',
+        body: { appointmentId },
+      });
+    },
+    verifyCashfreeOrder(orderId) {
+      return this.request('/api/payments/cashfree/verify/' + encodeURIComponent(orderId));
+    },
+    listCoordinatorPayouts() {
+      return this.request('/api/coordinator/payouts');
+    },
+    settleCoordinatorPayouts(payoutIds, payoutUtr) {
+      return this.request('/api/coordinator/payouts/settle', {
+        method: 'POST',
+        body: { payout_ids: payoutIds, payout_utr: payoutUtr },
+      });
+    },
+    doctorEarnings() {
+      return this.request('/api/doctors/me/earnings');
+    },
     getUpi(id) {
       return this.request('/api/appointments/' + encodeURIComponent(id) + '/upi');
     },

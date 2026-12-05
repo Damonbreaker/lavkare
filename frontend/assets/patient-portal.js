@@ -84,6 +84,7 @@
       honestyConsent: false,
     },
     pay: null, // { appointmentId, payment payload }
+    payBusy: false,
     triage: { input: '', result: null, loading: false },
     loading: true,
     error: '',
@@ -171,7 +172,7 @@
         ? `<span class="pt-fine">Meet link will appear when front desk shares it (~5 min before).</span>`
         : '');
     const payActions = ['pending_payment', 'rejected_unpaid'].includes(a.status) || a.paymentStatus === 'unpaid' || a.paymentStatus === 'rejected_unpaid'
-      ? `<button class="pt-btn sm" data-act="open-pay" data-id="${esc(a.id)}">Pay / submit UTR</button>`
+      ? `<button class="pt-btn sm" data-act="open-pay" data-id="${esc(a.id)}">Pay Now</button>`
       : '';
     const checkIn = canCheckIn(a) && a.status === 'confirmed'
       ? `<button class="pt-btn sm secondary" data-act="checkin" data-id="${esc(a.id)}">Check in</button>`
@@ -246,37 +247,24 @@
         </label>
         <label class="pt-check" style="margin-top:10px">
           <input type="checkbox" id="bkHonestyConsent" ${S.book.honestyConsent ? 'checked' : ''}>
-          <span><strong>Payment Honesty Declaration:</strong> I will submit only a genuine UTR for my payment to this doctor. I understand that fake, forged, reused, or altered UTRs / screenshots may constitute cheating/forgery under BNS 2023 &amp; the IT Act 2000 and can lead to account ban and legal reporting.</span>
+          <span><strong>Payment Declaration:</strong> I will complete payment of the shown consultation fee via Cashfree’s secure checkout. I understand refunds follow LavKare’s <a href="/refund" target="_blank" rel="noopener">Refund &amp; Cancellation Policy</a>.</span>
         </label>
-        <button class="pt-btn" style="margin-top:14px" data-act="confirm-book" ${!(S.book.teleConsent && S.book.honestyConsent && d) ? 'disabled' : ''}>Confirm &amp; pay via UPI</button>
+        <button class="pt-btn" style="margin-top:14px" data-act="confirm-book" ${!(S.book.teleConsent && S.book.honestyConsent && d) ? 'disabled' : ''}>Confirm &amp; Pay Now</button>
       </div>`;
   }
 
   function renderPay() {
     const p = S.pay;
     if (!p) return `<div class="pt-empty">Nothing to pay.</div>`;
-    const intent = p.upiIntent || '';
-    const qr = p.upiQrUrl || (intent ? qrUrl(p.upiId || intent, p.upiQrUrl) : '');
     return `
-      <h1 class="pt-h1">UPI payment</h1>
-      <p class="pt-sub">Pay ₹${esc(p.amount)} to ${esc(p.payeeName)} · Ref <strong>${esc(p.bookingRef)}</strong></p>
+      <h1 class="pt-h1">Pay consultation fee</h1>
+      <p class="pt-sub">Secure checkout via Cashfree · ₹${esc(p.amount)} · Ref <strong>${esc(p.bookingRef)}</strong></p>
       <div class="pt-card">
-        <div class="pt-fine">Doctor reg: ${esc(p.doctorRegistration || '—')} · ${esc(p.doctorCouncil || '')}</div>
-        <div class="pt-row" style="margin:14px 0;justify-content:center">${qr ? `<img class="pt-qr" src="${esc(qr)}" alt="UPI QR">` : ''}</div>
-        <div class="pt-field"><label>UPI ID</label>
-          <div class="pt-row">
-            <input readonly value="${esc(p.upiId || '')}" id="upiIdVal" style="flex:1">
-            <button class="pt-btn sm secondary" data-act="copy-upi" type="button">Copy</button>
-          </div>
-        </div>
-        <a class="pt-btn" href="${esc(intent)}" data-act="open-upi">Open UPI app (GPay / PhonePe / Paytm / BHIM)</a>
-        <p class="pt-fine" style="margin-top:10px">After paying, enter the UTR / UPI transaction ID below. Screenshot is optional.</p>
-      </div>
-      <div class="pt-card">
-        <div class="pt-field"><label>UTR / Transaction ID *</label><input id="payUtr" placeholder="12-digit UTR" required></div>
-        <div class="pt-field"><label>Payment screenshot (optional)</label><input id="payShot" type="file" accept="image/*"></div>
-        <div class="pt-field"><label>Refund UPI ID (optional)</label><input id="payRefund" placeholder="yourupi@bank"></div>
-        <button class="pt-btn" data-act="submit-utr">Submit for verification</button>
+        <div class="pt-fine">Doctor: ${esc(p.payeeName || '—')}</div>
+        <div class="pt-fine">Reg ${esc(p.doctorRegistration || '—')} · ${esc(p.doctorCouncil || '')}</div>
+        <div style="margin:18px 0;font-size:28px;font-weight:800;letter-spacing:-.02em;color:#0A5A63">₹${esc(p.amount)}</div>
+        <p class="pt-fine">You will be redirected to Cashfree to pay with UPI, cards, or netbanking. After a successful payment, your appointment is confirmed and the Meet link unlocks automatically for online visits.</p>
+        <button class="pt-btn" style="margin-top:14px" data-act="pay-cashfree" ${S.payBusy ? 'disabled' : ''}>${S.payBusy ? 'Opening checkout…' : 'Pay Now'}</button>
         <button class="pt-btn ghost" data-act="tab" data-v="visits">Back to visits</button>
       </div>`;
   }
@@ -400,7 +388,7 @@
         });
         S.pay = Object.assign({ appointmentId: result.appointment.id }, result.payment);
         S.tab = 'pay';
-        toast('Booking created — complete UPI payment');
+        toast('Booking created — pay securely with Cashfree');
         await refresh();
         S.tab = 'pay';
         render();
@@ -417,39 +405,29 @@
         S.tab = 'pay';
         render();
       } catch (err) {
-        toast(err.message || 'Could not load UPI');
+        toast(err.message || 'Could not load payment');
       }
       return;
     }
-    if (act === 'copy-upi') {
-      const v = S.pay?.upiId || '';
-      try { await navigator.clipboard.writeText(v); toast('UPI ID copied'); } catch (_) { toast(v); }
-      return;
-    }
-    if (act === 'open-upi') {
-      // let default anchor work; also toast
-      toast('Opening UPI app…');
-      return;
-    }
-    if (act === 'submit-utr') {
-      const utr = $('#payUtr')?.value?.trim() || '';
-      if (utr.length < 6) return toast('Enter a valid UTR');
-      const shot = $('#payShot')?.files?.[0];
-      let paymentScreenshotUrl = '';
+    if (act === 'pay-cashfree') {
+      if (!S.pay?.appointmentId) return toast('Missing appointment');
+      if (typeof window.Cashfree !== 'function') {
+        return toast('Payment SDK still loading — try again in a moment');
+      }
+      S.payBusy = true;
+      render();
       try {
-        if (shot) paymentScreenshotUrl = await fileToDataUrl(shot);
-      } catch (_) {}
-      try {
-        await api.submitPayment(S.pay.appointmentId, {
-          utrNumber: utr,
-          paymentScreenshotUrl,
-          patientRefundUpi: $('#payRefund')?.value?.trim() || '',
+        const order = await api.createCashfreeOrder(S.pay.appointmentId);
+        const mode = (order.mode || 'production').toLowerCase() === 'sandbox' ? 'sandbox' : 'production';
+        const cashfree = window.Cashfree({ mode });
+        await cashfree.checkout({
+          paymentSessionId: order.payment_session_id,
+          redirectTarget: '_self',
         });
-        toast('Submitted — under verification');
-        S.tab = 'visits';
-        await refresh();
       } catch (err) {
-        toast(err.message || 'Submit failed');
+        toast(err.message || 'Could not start Cashfree checkout');
+        S.payBusy = false;
+        render();
       }
       return;
     }
