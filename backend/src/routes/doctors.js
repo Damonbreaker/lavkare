@@ -3,6 +3,7 @@
 const express = require('express');
 const db = require('../db');
 const { authRequired, requireRoles } = require('../middleware/auth');
+const { runDoctorVerification } = require('../doctorVerify');
 
 const router = express.Router();
 
@@ -70,6 +71,30 @@ router.get('/linked/mine', authRequired, requireRoles('coordinator'), async (req
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Failed to list linked doctors' });
+  }
+});
+
+/** Tier 1+2: re-run automated registry / QR / OCR checks */
+router.post('/verify-registration', authRequired, requireRoles('coordinator', 'doctor'), async (req, res) => {
+  try {
+    let doctorId = String(req.body.doctorId || req.body.id || '').trim();
+    if (req.user.role === 'doctor') doctorId = req.user.id;
+    if (!doctorId) return res.status(400).json({ error: 'doctorId required' });
+    const user = await db.findUserById(doctorId);
+    if (!user || user.role !== 'doctor') return res.status(404).json({ error: 'Doctor not found' });
+    if (req.user.role === 'coordinator') {
+      // Coordinators may verify any pending/linked doctor; keep open for approval queue
+    }
+    const verificationMeta = await runDoctorVerification(user);
+    const updated = await db.updateUser(doctorId, { verificationMeta }, req.user);
+    res.json({
+      doctor: updated,
+      verificationMeta,
+      badges: verificationMeta.badges || [],
+    });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: err.message || 'Verification check failed' });
   }
 });
 

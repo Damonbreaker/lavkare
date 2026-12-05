@@ -69,6 +69,15 @@
         return data;
       });
     },
+    checkUsername(username) {
+      return this.request('/api/auth/check-username?username=' + encodeURIComponent(username || ''));
+    },
+    verifyDoctorRegistration(doctorId) {
+      return this.request('/api/doctors/verify-registration', {
+        method: 'POST',
+        body: doctorId ? { doctorId } : {},
+      });
+    },
     logout() {
       this.clearSession();
     },

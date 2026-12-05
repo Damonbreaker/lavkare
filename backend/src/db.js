@@ -238,11 +238,14 @@ async function migrate() {
     ['clinic_maps_url', "TEXT DEFAULT ''"],
     ['clinic_lat', 'DOUBLE PRECISION'],
     ['clinic_lng', 'DOUBLE PRECISION'],
+    ['medical_stream', "TEXT DEFAULT ''"],
+    ['hpr_id', "TEXT DEFAULT ''"],
+    ['verification_meta', "JSONB DEFAULT '{}'::jsonb"],
   ];
   for (const [col, typ] of userCols) {
     await query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS ${col} ${typ}`);
   }
-  await query(`CREATE UNIQUE INDEX IF NOT EXISTS users_username_uq ON users (lower(username)) WHERE username IS NOT NULL`);
+  await query(`CREATE UNIQUE INDEX IF NOT EXISTS users_username_uq ON users (lower(username)) WHERE username IS NOT NULL AND username <> ''`);
 
   // Idempotent appointment extensions
   const apptCols = [
@@ -309,7 +312,6 @@ function publicUser(u) {
     registrationYear: u.registration_year || null,
     verificationStatus: u.verification_status || (u.role === 'doctor' ? 'pending' : 'approved'),
     verifiedAt: u.verified_at || null,
-    certificateUrls: u.certificate_urls || [],
     isSelfCoordinator: u.is_self_coordinator !== false,
     upiId: u.upi_id || '',
     upiQrUrl: u.upi_qr_url || '',
@@ -321,12 +323,17 @@ function publicUser(u) {
     clinicMapsUrl: u.clinic_maps_url || '',
     clinicLat: u.clinic_lat != null ? Number(u.clinic_lat) : null,
     clinicLng: u.clinic_lng != null ? Number(u.clinic_lng) : null,
+    medicalStream: u.medical_stream || '',
+    hprId: u.hpr_id || '',
+    certificateUrls: Array.isArray(u.certificate_urls) ? u.certificate_urls : (u.certificate_urls || []),
+    verificationMeta: u.verification_meta && typeof u.verification_meta === 'object' ? u.verification_meta : {},
     createdAt: u.created_at || null,
   };
 }
 
 function publicDoctorCard(u) {
   const base = publicUser(u);
+  const meta = base.verificationMeta || {};
   return {
     id: base.id,
     username: base.username,
@@ -347,6 +354,12 @@ function publicDoctorCard(u) {
     clinicMapsUrl: base.clinicMapsUrl,
     clinicLat: base.clinicLat,
     clinicLng: base.clinicLng,
+    medicalStream: base.medicalStream,
+    hprId: base.hprId,
+    certificateUrls: base.certificateUrls,
+    verificationMeta: meta,
+    verificationBadges: meta.badges || [],
+    lookupUrl: meta.lookup_url || '',
   };
 }
 
@@ -661,6 +674,7 @@ async function findUserByEmail(email) {
 }
 
 async function createUser(input) {
+  const { normalizeUsername, isValidUsername } = require('./username');
   const email = String(input.email || '').trim().toLowerCase();
   const password = String(input.password || '');
   const name = String(input.name || '').trim();
@@ -681,13 +695,57 @@ async function createUser(input) {
     err.status = 409;
     throw err;
   }
-  let username = String(input.username || '').replace(/^@/, '').trim().toLowerCase();
-  if (!username) username = email.split('@')[0].replace(/[^a-z0-9._-]/gi, '').slice(0, 24) || uid('u');
+  const providedUsername = String(input.username || '').trim();
+  let username = normalizeUsername(providedUsername);
+  const usernameWasProvided = !!providedUsername;
+  if (!username) {
+    username = normalizeUsername(email.split('@')[0]) || uid('u').slice(0, 12);
+  }
+  if (!isValidUsername(username)) {
+    const err = new Error('Username must be 3–32 chars: lowercase letters, numbers, . and _ only');
+    err.status = 400;
+    throw err;
+  }
   if (await findUserByUsername(username)) {
-    username = `${username}${Math.floor(Math.random() * 900 + 100)}`;
+    if (usernameWasProvided) {
+      const err = new Error('Username already taken — please choose another');
+      err.status = 409;
+      throw err;
+    }
+    // Auto-derived from email when blank: find a free suffix without silent rename of user choice
+    let found = false;
+    for (let i = 1; i <= 99; i += 1) {
+      const candidate = `${username.slice(0, 28)}${i}`;
+      if (!(await findUserByUsername(candidate))) {
+        username = candidate;
+        found = true;
+        break;
+      }
+    }
+    if (!found) {
+      const err = new Error('Username already taken — please choose another');
+      err.status = 409;
+      throw err;
+    }
+  }
+  if (role === 'doctor') {
+    if (!String(input.registrationNumber || '').trim()) {
+      const err = new Error('Registration number is required for doctors');
+      err.status = 400;
+      throw err;
+    }
+    const certs = input.certificateUrls || input.certificate_urls || [];
+    if (!Array.isArray(certs) || !certs.length) {
+      const err = new Error('Registration certificate upload is required for doctors');
+      err.status = 400;
+      throw err;
+    }
   }
   const password_hash = await bcrypt.hash(password, 10);
   const verification_status = role === 'doctor' ? 'pending' : 'approved';
+  const certificate_urls = Array.isArray(input.certificateUrls)
+    ? input.certificateUrls
+    : (Array.isArray(input.certificate_urls) ? input.certificate_urls : []);
   const row = {
     id: uid('user'),
     email,
@@ -700,12 +758,15 @@ async function createUser(input) {
     specialization: input.specialization || '',
     registration_number: input.registrationNumber || '',
     registration_council: input.registrationCouncil || '',
-    registration_year: input.registrationYear || null,
+    registration_year: input.registrationYear ? Number(input.registrationYear) : null,
+    medical_stream: input.medicalStream || input.medical_stream || '',
+    hpr_id: String(input.hprId || input.hpr_id || '').replace(/\D/g, '').slice(0, 14),
+    verification_meta: input.verificationMeta || {},
     verification_status,
     verified_at: verification_status === 'approved' ? new Date().toISOString() : null,
     verified_by: null,
-    certificate_urls: [],
-    is_self_coordinator: role === 'doctor' ? true : true,
+    certificate_urls,
+    is_self_coordinator: true,
     upi_id: '',
     upi_qr_url: '',
     online_fee: 500,
@@ -721,13 +782,18 @@ async function createUser(input) {
     `INSERT INTO users (
       id, email, password_hash, name, role, username, phone, qualification, specialization,
       registration_number, registration_council, registration_year, verification_status,
-      verified_at, is_self_coordinator, upi_id, online_fee, in_clinic_fee, default_meet_url, certificate_urls
-    ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,'[]'::jsonb)`,
+      verified_at, is_self_coordinator, upi_id, online_fee, in_clinic_fee, default_meet_url,
+      certificate_urls, medical_stream, hpr_id, verification_meta
+    ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20::jsonb,$21,$22,$23::jsonb)`,
     [
       row.id, row.email, row.password_hash, row.name, row.role, row.username, row.phone || null,
       row.qualification || null, row.specialization || null, row.registration_number || null,
       row.registration_council || null, row.registration_year || null, row.verification_status,
       row.verified_at, row.is_self_coordinator !== false, '', 500, 400, '',
+      JSON.stringify(certificate_urls),
+      row.medical_stream || '',
+      row.hpr_id || '',
+      JSON.stringify(row.verification_meta || {}),
     ]
   );
   return findUserById(row.id);
@@ -776,20 +842,25 @@ async function updateUser(id, patch, actor) {
   if (!user) return null;
   const next = {
     name: patch.name != null ? patch.name : user.name,
-    username: patch.username != null ? String(patch.username).replace(/^@/, '').trim() : user.username,
+    username: patch.username != null
+      ? require('./username').normalizeUsername(patch.username)
+      : user.username,
     phone: patch.phone != null ? patch.phone : user.phone,
     qualification: patch.qualification != null ? patch.qualification : user.qualification,
     specialization: patch.specialization != null ? patch.specialization : user.specialization,
     registration_number: patch.registrationNumber != null ? patch.registrationNumber : user.registration_number,
     registration_council: patch.registrationCouncil != null ? patch.registrationCouncil : user.registration_council,
     registration_year: patch.registrationYear != null ? patch.registrationYear : user.registration_year,
-    certificate_urls: patch.certificateUrls != null ? patch.certificateUrls : (user.certificate_urls || []),
     is_self_coordinator: patch.isSelfCoordinator != null ? !!patch.isSelfCoordinator : user.is_self_coordinator,
     upi_id: patch.upiId != null ? patch.upiId : user.upi_id,
     upi_qr_url: patch.upiQrUrl != null ? patch.upiQrUrl : user.upi_qr_url,
     online_fee: patch.onlineFee != null ? Number(patch.onlineFee) : user.online_fee,
     in_clinic_fee: patch.inClinicFee != null ? Number(patch.inClinicFee) : user.in_clinic_fee,
     default_meet_url: patch.defaultMeetUrl != null ? patch.defaultMeetUrl : user.default_meet_url,
+    medical_stream: patch.medicalStream != null ? patch.medicalStream : user.medical_stream,
+    hpr_id: patch.hprId != null ? String(patch.hprId).replace(/\D/g, '').slice(0, 14) : user.hpr_id,
+    certificate_urls: patch.certificateUrls != null ? patch.certificateUrls : (user.certificate_urls || []),
+    verification_meta: patch.verificationMeta != null ? patch.verificationMeta : (user.verification_meta || {}),
     clinic_name: patch.clinicName != null ? patch.clinicName : user.clinic_name,
     clinic_address: patch.clinicAddress != null ? patch.clinicAddress : user.clinic_address,
     clinic_maps_url: patch.clinicMapsUrl != null ? patch.clinicMapsUrl : user.clinic_maps_url,
@@ -812,7 +883,8 @@ async function updateUser(id, patch, actor) {
       certificate_urls=$10::jsonb, is_self_coordinator=$11, upi_id=$12, upi_qr_url=$13,
       online_fee=$14, in_clinic_fee=$15, default_meet_url=$16,
       verification_status=$17, verified_at=$18, verified_by=$19,
-      clinic_name=$20, clinic_address=$21, clinic_maps_url=$22, clinic_lat=$23, clinic_lng=$24
+      clinic_name=$20, clinic_address=$21, clinic_maps_url=$22, clinic_lat=$23, clinic_lng=$24,
+      medical_stream=$25, hpr_id=$26, verification_meta=$27::jsonb
      WHERE id=$1`,
     [
       id, next.name, next.username || null, next.phone || null, next.qualification || null,
@@ -824,6 +896,8 @@ async function updateUser(id, patch, actor) {
       next.clinic_name || '', next.clinic_address || '', next.clinic_maps_url || '',
       next.clinic_lat != null && Number.isFinite(Number(next.clinic_lat)) ? Number(next.clinic_lat) : null,
       next.clinic_lng != null && Number.isFinite(Number(next.clinic_lng)) ? Number(next.clinic_lng) : null,
+      next.medical_stream || '', next.hpr_id || '',
+      JSON.stringify(next.verification_meta || {}),
     ]
   );
   await audit(actor, 'user.update', { id });

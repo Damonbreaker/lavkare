@@ -35,7 +35,7 @@ async function main() {
     cashfreeWebhookHandler
   );
 
-  app.use(express.json({ limit: '4mb' }));
+  app.use(express.json({ limit: '8mb' }));
   app.use(
     cors({
       origin(origin, cb) {

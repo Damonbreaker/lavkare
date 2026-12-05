@@ -312,23 +312,88 @@
     `;
   }
 
+  function badgeHtml(badges) {
+    const list = Array.isArray(badges) ? badges : [];
+    if (!list.length) return '<span class="co-pill warn">Manual Review</span>';
+    return list.map((b) => {
+      const tone = b.tone === 'ok' ? 'ok' : (b.tone === 'bad' ? 'bad' : 'warn');
+      return `<span class="co-pill ${tone}">${esc(b.label || b.key)}</span>`;
+    }).join(' ');
+  }
+
+  function streamLabel(stream) {
+    const map = {
+      allopathy: 'Modern Medicine / Allopathy',
+      dentistry: 'Dentistry',
+      ayurveda: 'Ayurveda',
+      homoeopathy: 'Homoeopathy',
+      unani: 'Unani',
+      siddha: 'Siddha',
+      naturopathy: 'Naturopathy & Yoga',
+      allied: 'Allied Clinical',
+    };
+    return map[String(stream || '').toLowerCase()] || (stream || '—');
+  }
+
+  function defaultLookup(stream) {
+    const s = String(stream || '').toLowerCase();
+    if (s === 'dentistry') return 'https://dciindia.gov.in/DentistsSearch.aspx';
+    if (s === 'homoeopathy') return 'https://nrh.nch.org.in/onlinecrh/';
+    if (s === 'ayurveda' || s === 'unani' || s === 'siddha' || s === 'naturopathy') return 'https://ncismindia.org/';
+    if (s === 'allied') return 'https://rciregistration.nic.in/';
+    return 'https://www.nmc.org.in/information-desk/indian-medical-register/';
+  }
+
   function approvalsView() {
     const list = S.pendingDoctors || [];
     return `
-      <p class="co-eyebrow">NMC / registration gate</p>
+      <p class="co-eyebrow">Registration gate · 3-tier verify</p>
       <h1 class="co-h1">Doctor Approvals</h1>
-      <p class="co-fine" style="margin-bottom:12px">Approve only after verifying State/NMC registration. Rejected doctors cannot use clinical AI or write prescriptions.</p>
-      <div class="co-list">${list.length ? list.map((d) => `
+      <p class="co-fine" style="margin-bottom:12px">Review stream, auto-check badges, certificate, and official registry before approving. Rejected doctors cannot use clinical AI or write prescriptions.</p>
+      <div class="co-list">${list.length ? list.map((d) => {
+        const meta = d.verificationMeta || {};
+        const ocr = meta.ocr || {};
+        const nmc = meta.nmc || {};
+        const badges = d.verificationBadges || meta.badges || [];
+        const lookup = d.lookupUrl || meta.lookup_url || defaultLookup(d.medicalStream);
+        const cert = (d.certificateUrls && d.certificateUrls[0]) || '';
+        const certBtn = cert
+          ? `<button class="co-btn sm secondary" data-act="view-cert" data-id="${esc(d.id)}">View Certificate</button>`
+          : '<span class="co-fine">No certificate</span>';
+        return `
         <div class="co-card co-stack">
           <div class="co-between"><strong>${esc(d.name)}</strong><span class="co-pill warn">pending</span></div>
-          <div class="co-fine">@${esc(d.username || '')} · ${esc(d.qualification || '—')} · ${esc(d.specialization || '—')}</div>
-          <div class="co-fine">Reg <strong>${esc(d.registrationNumber || '—')}</strong> · ${esc(d.registrationCouncil || '—')}</div>
-          <div class="co-fine">${esc(d.phone || '')}</div>
-          <div class="co-row" style="flex-wrap:wrap">
+          <div class="co-fine">@${esc(d.username || '')} · ${esc(d.phone || '')}</div>
+          <div class="co-fine"><strong>Stream:</strong> ${esc(streamLabel(d.medicalStream))} · <strong>Qual:</strong> ${esc(d.qualification || '—')}</div>
+          <div class="co-fine"><strong>Reg No:</strong> ${esc(d.registrationNumber || '—')} · <strong>Council:</strong> ${esc(d.registrationCouncil || '—')}${d.registrationYear ? ` · <strong>Year:</strong> ${esc(d.registrationYear)}` : ''}</div>
+          <div class="co-fine"><strong>HPR ID:</strong> ${esc(d.hprId || '—')} · Spec: ${esc(d.specialization || '—')}</div>
+          <div class="co-row" style="flex-wrap:wrap;gap:6px;margin:4px 0">${badgeHtml(badges)}</div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+            <div class="co-fine" style="background:rgba(15,23,42,.03);padding:8px;border-radius:10px">
+              <strong>Submitted</strong><br>
+              Name: ${esc(d.name)}<br>
+              Reg: ${esc(d.registrationNumber || '—')}<br>
+              Degree: ${esc(d.qualification || '—')}<br>
+              Council: ${esc(d.registrationCouncil || '—')}
+            </div>
+            <div class="co-fine" style="background:rgba(15,23,42,.03);padding:8px;border-radius:10px">
+              <strong>Extracted (NMC / OCR)</strong><br>
+              Name: ${esc(nmc.official_name || ocr.extracted_name || '—')}<br>
+              Reg: ${esc(ocr.extracted_reg_no || '—')}<br>
+              Degree: ${esc(ocr.extracted_degree || '—')}<br>
+              Council: ${esc(ocr.extracted_council || '—')}
+              ${meta.qr_verified_url || meta.qr?.qr_verified_url ? `<br>QR: <a href="${esc(meta.qr_verified_url || meta.qr.qr_verified_url)}" target="_blank" rel="noopener">open</a>` : ''}
+            </div>
+          </div>
+          <div class="co-row" style="flex-wrap:wrap;gap:8px">
+            ${certBtn}
+            <a class="co-btn sm secondary" href="${esc(lookup)}" target="_blank" rel="noopener">Official Registry Lookup</a>
+            <button class="co-btn sm secondary" data-act="rerun-verify" data-id="${esc(d.id)}">Re-run Auto-Check</button>
             <button class="co-btn sm" data-act="approve-doc" data-id="${esc(d.id)}">Approve</button>
             <button class="co-btn sm secondary" data-act="reject-doc" data-id="${esc(d.id)}">Reject</button>
           </div>
-        </div>`).join('') : '<div class="co-card"><p class="co-fine" style="margin:0">No doctors awaiting approval.</p></div>'}
+        </div>`;
+      }).join('') : '<div class="co-card"><p class="co-fine" style="margin:0">No doctors awaiting approval.</p></div>'}
       </div>
       ${complianceFooter()}
     `;
@@ -660,6 +725,36 @@
           render();
         } catch (err) {
           toast(err.message || 'Settle failed');
+        }
+      })();
+      return;
+    }
+    if (act === 'view-cert') {
+      const doc = (S.pendingDoctors || []).find((d) => d.id === id);
+      const url = doc && doc.certificateUrls && doc.certificateUrls[0];
+      if (!url) return toast('No certificate on file');
+      window.open(url, '_blank', 'noopener');
+      return;
+    }
+    if (act === 'rerun-verify') {
+      (async () => {
+        try {
+          toast('Running auto-check…');
+          const res = await LavKareAPI.verifyDoctorRegistration(id);
+          const updated = res.doctor || {};
+          S.pendingDoctors = (S.pendingDoctors || []).map((d) => {
+            if (d.id !== id) return d;
+            return {
+              ...d,
+              ...updated,
+              verificationMeta: res.verificationMeta || updated.verificationMeta || d.verificationMeta,
+              verificationBadges: res.badges || updated.verificationBadges || d.verificationBadges,
+            };
+          });
+          toast('Auto-check complete');
+          render();
+        } catch (err) {
+          toast(err.message || 'Auto-check failed');
         }
       })();
       return;

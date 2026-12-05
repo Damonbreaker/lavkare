@@ -7,12 +7,52 @@ const { JWT_SECRET, JWT_EXPIRES, POLICY_VERSION } = require('../config');
 const db = require('../db');
 const { authRequired, clientMeta } = require('../middleware/auth');
 const { createRateLimiter } = require('../middleware/rateLimit');
+const { normalizeUsername, isValidUsername, suggestUsername } = require('../username');
+const { runDoctorVerification } = require('../doctorVerify');
 
 const router = express.Router();
 const authLimiter = createRateLimiter({
   windowMs: 60_000,
   max: 20,
   keyFn: (req) => `auth:${req.ip || ''}:${String(req.body?.email || '').toLowerCase()}`,
+});
+const checkUserLimiter = createRateLimiter({
+  windowMs: 60_000,
+  max: 60,
+  keyFn: (req) => `check-user:${req.ip || ''}`,
+});
+
+router.get('/check-username', checkUserLimiter, async (req, res) => {
+  try {
+    const raw = String(req.query.username || '');
+    const username = normalizeUsername(raw);
+    if (!username || username.length < 3) {
+      return res.json({ available: false, suggestion: suggestUsername(raw || 'doctor', () => false) });
+    }
+    if (!isValidUsername(username)) {
+      return res.json({
+        available: false,
+        suggestion: suggestUsername(username, () => false),
+        error: 'Use 3–32 chars: lowercase letters, numbers, . and _ only',
+      });
+    }
+    const taken = await db.findUserByUsername(username);
+    if (!taken) return res.json({ available: true });
+    const suggestion = suggestUsername(username, (candidate) => false);
+    // Prefer a suggestion that is actually free
+    let free = suggestion;
+    for (let i = 1; i <= 40; i += 1) {
+      const candidate = `${username.slice(0, 28)}${i}`;
+      if (!(await db.findUserByUsername(candidate))) {
+        free = candidate;
+        break;
+      }
+    }
+    return res.json({ available: false, suggestion: free });
+  } catch (err) {
+    console.error(err);
+    return res.status(500).json({ error: 'Username check failed' });
+  }
 });
 
 function signUser(user) {
@@ -48,7 +88,18 @@ router.post('/register', authLimiter, async (req, res) => {
         error: 'You must accept the Privacy Policy and Terms (DPDP consent) to create an account',
       });
     }
-    const user = await db.createUser({
+    const certificateUrls = Array.isArray(body.certificateUrls) ? body.certificateUrls : [];
+    if (role === 'doctor' && certificateUrls.length) {
+      const cert = String(certificateUrls[0] || '');
+      // Rough size gate: base64 data URLs ~4/3 of binary; 5MB binary ≈ 7MB string
+      if (cert.length > 7_500_000) {
+        return res.status(400).json({ error: 'Registration certificate must be JPG, PNG, or PDF under 5MB' });
+      }
+      if (!/^data:(image\/(jpeg|jpg|png)|application\/pdf);base64,/i.test(cert)) {
+        return res.status(400).json({ error: 'Certificate must be JPG, PNG, or PDF' });
+      }
+    }
+    let user = await db.createUser({
       email: body.email,
       password: body.password,
       name: body.name,
@@ -60,7 +111,19 @@ router.post('/register', authLimiter, async (req, res) => {
       registrationNumber: body.registrationNumber,
       registrationCouncil: body.registrationCouncil,
       registrationYear: body.registrationYear,
+      medicalStream: body.medicalStream,
+      hprId: body.hprId,
+      certificateUrls,
     });
+    if (role === 'doctor') {
+      try {
+        const verificationMeta = await runDoctorVerification(user);
+        await db.updateUser(user.id, { verificationMeta }, { id: user.id, role: user.role });
+        user = await db.findUserById(user.id);
+      } catch (verifyErr) {
+        console.warn('Doctor auto-verify failed (non-blocking):', verifyErr.message || verifyErr);
+      }
+    }
     const meta = clientMeta(req);
     await db.createConsent({
       userId: user.id,
@@ -80,11 +143,14 @@ router.post('/register', authLimiter, async (req, res) => {
       needsDoctorDeclaration,
       policyVersion: POLICY_VERSION,
       message: user.role === 'doctor'
-        ? 'Account created. A coordinator must approve your NMC/registration before clinical features unlock.'
+        ? 'Account created. A coordinator must approve your registration before clinical features unlock.'
         : 'Account created',
     });
   } catch (err) {
     console.error(err);
+    if (err.code === '23505' || String(err.message || '').toLowerCase().includes('unique')) {
+      return res.status(409).json({ error: 'Username already taken — please choose another' });
+    }
     return res.status(err.status || 500).json({ error: err.message || 'Registration failed' });
   }
 });

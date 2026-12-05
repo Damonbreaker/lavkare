@@ -18,6 +18,11 @@ const CASHFREE_ENV = (process.env.CASHFREE_ENV || 'PRODUCTION').toUpperCase();
 const CASHFREE_API_VERSION = process.env.CASHFREE_API_VERSION || '2023-08-01';
 const PLATFORM_FEE_PERCENT = Number(process.env.PLATFORM_FEE_PERCENT || 15);
 const GOOGLE_MAPS_API_KEY = process.env.GOOGLE_MAPS_API_KEY || '';
+const NMC_VERIFY_API_URL = process.env.NMC_VERIFY_API_URL || '';
+const NMC_VERIFY_API_KEY = process.env.NMC_VERIFY_API_KEY || '';
+const ABDM_CLIENT_ID = process.env.ABDM_CLIENT_ID || '';
+const ABDM_CLIENT_SECRET = process.env.ABDM_CLIENT_SECRET || '';
+const DIGILOCKER_CLIENT_ID = process.env.DIGILOCKER_CLIENT_ID || '';
 
 const CORS_ORIGINS = (process.env.CORS_ORIGINS ||
   'https://lavkare.in,https://www.lavkare.in')
@@ -64,6 +69,11 @@ module.exports = {
   CASHFREE_API_VERSION,
   PLATFORM_FEE_PERCENT,
   GOOGLE_MAPS_API_KEY,
+  NMC_VERIFY_API_URL,
+  NMC_VERIFY_API_KEY,
+  ABDM_CLIENT_ID,
+  ABDM_CLIENT_SECRET,
+  DIGILOCKER_CLIENT_ID,
   isAllowedOrigin,
   assertSecureJwt,
 };
