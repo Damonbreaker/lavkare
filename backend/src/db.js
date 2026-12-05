@@ -4,12 +4,14 @@ const { Pool } = require('pg');
 const bcrypt = require('bcryptjs');
 const { DATABASE_URL } = require('./config');
 
-/** In-memory fallback when DATABASE_URL is unset (local smoke tests only). */
 const mem = {
   users: [],
+  doctor_coordinators: [],
   appointments: [],
   booking_requests: [],
   prescriptions: [],
+  consents: [],
+  push_subscriptions: [],
   clinic_state: null,
   audit_events: [],
 };
@@ -24,6 +26,19 @@ function useMemory() {
 async function query(text, params = []) {
   if (usingMemory) throw new Error('query() not used in memory mode');
   return pool.query(text, params);
+}
+
+function uid(prefix) {
+  return `${prefix}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function todayISO() {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function bookingRef() {
+  const n = Math.floor(100000 + Math.random() * 900000);
+  return `LK-${n}`;
 }
 
 async function initDb() {
@@ -79,7 +94,7 @@ async function migrate() {
       date DATE NOT NULL,
       time TEXT NOT NULL,
       mode TEXT NOT NULL,
-      status TEXT NOT NULL DEFAULT 'upcoming',
+      status TEXT NOT NULL DEFAULT 'pending_payment',
       payment_status TEXT NOT NULL DEFAULT 'unpaid',
       fee_amount INT DEFAULT 0,
       utr_number TEXT DEFAULT '',
@@ -89,7 +104,7 @@ async function migrate() {
       labs JSONB DEFAULT '[]'::jsonb,
       report_note TEXT DEFAULT '',
       checked_in_status TEXT DEFAULT 'not_arrived',
-      checked_in_at TEXT DEFAULT '',
+      checked_in_at TIMESTAMPTZ,
       data JSONB DEFAULT '{}'::jsonb,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -131,139 +146,212 @@ async function migrate() {
       meta JSONB DEFAULT '{}'::jsonb,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
-  `);
-}
 
-function uid(prefix) {
-  return `${prefix}-${Math.random().toString(36).slice(2, 10)}`;
-}
-
-function todayISO() {
-  return new Date().toISOString().slice(0, 10);
-}
-
-async function seedUsersCommon(upsert) {
-  const demos = [
-    { email: 'doctor@lavkare.in', password: 'demo123', name: 'Dr. Ananya Mehra', role: 'doctor' },
-    { email: 'coordinator@lavkare.in', password: 'demo123', name: 'Riya Coordinator', role: 'coordinator' },
-    { email: 'patient@lavkare.in', password: 'demo123', name: 'Priya Sharma', role: 'patient' },
-  ];
-  for (const d of demos) {
-    const hash = await bcrypt.hash(d.password, 10);
-    await upsert({ ...d, id: uid('user'), password_hash: hash });
-  }
-}
-
-async function seedMemory() {
-  if (mem.users.length) return;
-  await seedUsersCommon(async (u) => {
-    if (!mem.users.find((x) => x.email === u.email)) mem.users.push(u);
-  });
-  mem.clinic_state = {
-    doctorName: 'Dr. Ananya Mehra',
-    doctorId: 'LK-DOC-8492',
-    doctorStatus: 'available',
-    slotCapacity: 15,
-    consultationFees: { online: 500, inClinic: 400 },
-    upi: { id: 'drmehra@okaxis', qrCodeDataUrl: '' },
-    notification: null,
-    updatedAt: Date.now(),
-  };
-  const t = todayISO();
-  mem.appointments = [
-    {
-      id: 'apt-1', patientName: 'Kiran Singh', age: 37, gender: 'M', weight: 74,
-      chiefComplaint: 'Fever, cough', date: t, time: '10:30', mode: 'In-Clinic', status: 'upcoming',
-      paymentStatus: 'pending_verification', feeAmount: 400, utrNumber: '893457120999',
-      paymentScreenshotUrl: '', checkedInStatus: 'waiting_room',
-      checkedInAt: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }),
-    },
-    {
-      id: 'apt-2', patientName: 'Pooja Nair', age: 29, gender: 'F', weight: 57,
-      chiefComplaint: 'Migraine follow-up', date: t, time: '11:00', mode: 'Online Video', status: 'upcoming',
-      paymentStatus: 'verified', feeAmount: 500, utrNumber: '992176345002',
-      paymentScreenshotUrl: '', checkedInStatus: 'not_arrived', checkedInAt: '',
-    },
-    {
-      id: 'apt-3', patientName: 'Rakesh Tiwari', age: 46, gender: 'M', weight: 82,
-      chiefComplaint: 'BP review', date: t, time: '11:30', mode: 'In-Clinic', status: 'upcoming',
-      paymentStatus: 'pending_verification', feeAmount: 400, utrNumber: '731009254220',
-      paymentScreenshotUrl: '', checkedInStatus: 'not_arrived', checkedInAt: '',
-    },
-  ];
-  mem.booking_requests = [
-    {
-      id: uid('req'), patientName: 'Aditi Chauhan', age: 32, gender: 'F', phone: '+91 9810011122',
-      mode: 'Online', preferredDate: t, preferredTime: '12:00',
-      paymentNote: 'UTR Pending Doctor Check',
-      reportStatus: 'Reports Verified (Genuine & Readable)', reportsMeta: 'CBC + Thyroid Panel (2 files)',
-      status: 'incoming',
-    },
-    {
-      id: uid('req'), patientName: 'Mohit Arora', age: 41, gender: 'M', phone: '+91 9899044455',
-      mode: 'In-Clinic', preferredDate: t, preferredTime: '10:45',
-      paymentNote: 'Fee Verified by Doctor',
-      reportStatus: 'Blurry / Re-upload Needed', reportsMeta: 'Single image report',
-      status: 'incoming',
-    },
-  ];
-}
-
-async function seedPostgres() {
-  const existing = await query('SELECT id FROM users LIMIT 1');
-  if (!existing.rows.length) {
-    await seedUsersCommon(async (u) => {
-      await query(
-        `INSERT INTO users (id, email, password_hash, name, role) VALUES ($1,$2,$3,$4,$5)
-         ON CONFLICT (email) DO NOTHING`,
-        [u.id, u.email, u.password_hash, u.name, u.role]
-      );
-    });
-  }
-  const cs = await query('SELECT id FROM clinic_state WHERE id = 1');
-  if (!cs.rows.length) {
-    await query(
-      `INSERT INTO clinic_state (id, doctor_name, doctor_id, doctor_status, slot_capacity, online_fee, in_clinic_fee, upi_id, payload)
-       VALUES (1, $1, $2, 'available', 15, 500, 400, $3, $4::jsonb)`,
-      ['Dr. Ananya Mehra', 'LK-DOC-8492', 'drmehra@okaxis', JSON.stringify({})]
+    CREATE TABLE IF NOT EXISTS doctor_coordinators (
+      id TEXT PRIMARY KEY,
+      doctor_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      coordinator_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      status TEXT NOT NULL DEFAULT 'pending'
+        CHECK (status IN ('pending','approved','revoked')),
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      UNIQUE (doctor_user_id, coordinator_user_id)
     );
+
+    CREATE TABLE IF NOT EXISTS consents (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      role TEXT NOT NULL,
+      appointment_id TEXT,
+      consent_type TEXT NOT NULL,
+      policy_version TEXT NOT NULL,
+      accepted_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      ip_address TEXT,
+      user_agent TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS push_subscriptions (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      endpoint TEXT NOT NULL UNIQUE,
+      p256dh TEXT NOT NULL,
+      auth TEXT NOT NULL,
+      user_agent TEXT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+  `);
+
+  // Widen consent_type check for newer declaration types
+  try {
+    await query(`ALTER TABLE consents DROP CONSTRAINT IF EXISTS consents_consent_type_check`);
+  } catch (_) {}
+  try {
+    await query(`
+      ALTER TABLE consents ADD CONSTRAINT consents_consent_type_check
+      CHECK (consent_type IN (
+        'doctor_onboarding','doctor_declaration',
+        'patient_booking','patient_telemedicine','patient_payment_honesty',
+        'dpdp_privacy'
+      ))
+    `);
+  } catch (_) {}
+
+  // Idempotent column extensions for users
+  const userCols = [
+    ['username', 'TEXT'],
+    ['phone', 'TEXT'],
+    ['qualification', 'TEXT'],
+    ['specialization', 'TEXT'],
+    ['registration_number', 'TEXT'],
+    ['registration_council', 'TEXT'],
+    ['registration_year', 'INT'],
+    ['verification_status', "TEXT NOT NULL DEFAULT 'pending'"],
+    ['verified_at', 'TIMESTAMPTZ'],
+    ['verified_by', 'TEXT'],
+    ['certificate_urls', "JSONB DEFAULT '[]'::jsonb"],
+    ['is_self_coordinator', 'BOOLEAN NOT NULL DEFAULT TRUE'],
+    ['upi_id', "TEXT DEFAULT ''"],
+    ['upi_qr_url', "TEXT DEFAULT ''"],
+    ['online_fee', 'INT DEFAULT 500'],
+    ['in_clinic_fee', 'INT DEFAULT 400'],
+    ['default_meet_url', "TEXT DEFAULT ''"],
+  ];
+  for (const [col, typ] of userCols) {
+    await query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS ${col} ${typ}`);
   }
-  const ap = await query('SELECT id FROM appointments LIMIT 1');
-  if (!ap.rows.length) {
-    await seedMemory();
-    for (const a of mem.appointments) {
-      await insertAppointmentPg(a);
-    }
-    for (const r of mem.booking_requests) {
-      await insertBookingPg(r);
-    }
-    mem.appointments = [];
-    mem.booking_requests = [];
+  await query(`CREATE UNIQUE INDEX IF NOT EXISTS users_username_uq ON users (lower(username)) WHERE username IS NOT NULL`);
+
+  // Idempotent appointment extensions
+  const apptCols = [
+    ['patient_user_id', 'TEXT'],
+    ['doctor_user_id', 'TEXT'],
+    ['booking_ref', 'TEXT'],
+    ['consent_id', 'TEXT'],
+    ['patient_refund_upi', "TEXT DEFAULT ''"],
+    ['rejection_reason', "TEXT DEFAULT ''"],
+    ['delay_minutes', 'INT NOT NULL DEFAULT 0'],
+    ['delay_note', "TEXT DEFAULT ''"],
+    ['meet_released_at', 'TIMESTAMPTZ'],
+  ];
+  for (const [col, typ] of apptCols) {
+    await query(`ALTER TABLE appointments ADD COLUMN IF NOT EXISTS ${col} ${typ}`);
   }
+  // Migrate checked_in_at from TEXT → TIMESTAMPTZ if needed (best-effort)
+  try {
+    await query(`
+      DO $$ BEGIN
+        IF EXISTS (
+          SELECT 1 FROM information_schema.columns
+          WHERE table_name='appointments' AND column_name='checked_in_at' AND data_type='text'
+        ) THEN
+          ALTER TABLE appointments ADD COLUMN IF NOT EXISTS checked_in_at_ts TIMESTAMPTZ;
+          UPDATE appointments SET checked_in_at_ts = NULLIF(checked_in_at,'')::timestamptz WHERE checked_in_at_ts IS NULL;
+          ALTER TABLE appointments DROP COLUMN checked_in_at;
+          ALTER TABLE appointments RENAME COLUMN checked_in_at_ts TO checked_in_at;
+        END IF;
+      EXCEPTION WHEN OTHERS THEN NULL;
+      END $$;
+    `);
+  } catch (_) {}
+
+  await query(`CREATE UNIQUE INDEX IF NOT EXISTS appointments_booking_ref_uq ON appointments (booking_ref) WHERE booking_ref IS NOT NULL`);
 }
 
-function mapApptRow(r) {
+function publicUser(u) {
+  if (!u) return null;
+  return {
+    id: u.id,
+    email: u.email,
+    username: u.username || null,
+    name: u.name,
+    role: u.role,
+    phone: u.phone || '',
+    qualification: u.qualification || '',
+    specialization: u.specialization || '',
+    registrationNumber: u.registration_number || '',
+    registrationCouncil: u.registration_council || '',
+    registrationYear: u.registration_year || null,
+    verificationStatus: u.verification_status || (u.role === 'doctor' ? 'pending' : 'approved'),
+    verifiedAt: u.verified_at || null,
+    certificateUrls: u.certificate_urls || [],
+    isSelfCoordinator: u.is_self_coordinator !== false,
+    upiId: u.upi_id || '',
+    upiQrUrl: u.upi_qr_url || '',
+    onlineFee: u.online_fee != null ? Number(u.online_fee) : 500,
+    inClinicFee: u.in_clinic_fee != null ? Number(u.in_clinic_fee) : 400,
+    defaultMeetUrl: u.default_meet_url || '',
+    createdAt: u.created_at || null,
+  };
+}
+
+function publicDoctorCard(u) {
+  const base = publicUser(u);
+  return {
+    id: base.id,
+    username: base.username,
+    name: base.name,
+    qualification: base.qualification,
+    specialization: base.specialization,
+    registrationNumber: base.registrationNumber,
+    registrationCouncil: base.registrationCouncil,
+    registrationYear: base.registrationYear,
+    verificationStatus: base.verificationStatus,
+    onlineFee: base.onlineFee,
+    inClinicFee: base.inClinicFee,
+    upiId: base.upiId,
+    upiQrUrl: base.upiQrUrl,
+    phone: base.phone,
+  };
+}
+
+function mapApptRow(r, opts = {}) {
+  if (!r) return null;
+  const role = opts.viewerRole || null;
+  const meetReleased = !!r.meet_released_at;
+  const paid = r.payment_status === 'verified' || r.payment_status === 'verified_refund_due';
+  let meetLink = r.meet_link || '';
+  // Patients only see Meet after verified payment AND coordinator/doctor release
+  if (role === 'patient' && !(paid && meetReleased)) {
+    meetLink = '';
+  }
+
+  const dateStr = typeof r.date === 'string'
+    ? r.date.slice(0, 10)
+    : r.date?.toISOString?.().slice(0, 10) || r.date;
+
+  const dataExtra = r.data || {};
   return {
     id: r.id,
+    patientUserId: r.patient_user_id || null,
+    doctorUserId: r.doctor_user_id || null,
+    bookingRef: r.booking_ref || '',
+    consentId: r.consent_id || null,
     patientName: r.patient_name,
+    patientPhone: dataExtra.patientPhone || dataExtra.phone || '',
     age: r.age,
     gender: r.gender,
     weight: r.weight != null ? Number(r.weight) : 0,
     chiefComplaint: r.chief_complaint,
-    date: typeof r.date === 'string' ? r.date.slice(0, 10) : r.date?.toISOString?.().slice(0, 10) || r.date,
+    date: dateStr,
     time: r.time,
     mode: r.mode,
     status: r.status,
     paymentStatus: r.payment_status,
-    feeAmount: r.fee_amount,
-    utrNumber: r.utr_number,
-    paymentScreenshotUrl: r.payment_screenshot_url,
-    meetLink: r.meet_link,
-    hasReports: r.has_reports,
+    feeAmount: r.fee_amount != null ? Number(r.fee_amount) : 0,
+    utrNumber: r.utr_number || '',
+    paymentScreenshotUrl: r.payment_screenshot_url || '',
+    patientRefundUpi: r.patient_refund_upi || '',
+    rejectionReason: r.rejection_reason || '',
+    checkedInStatus: r.checked_in_status || 'not_arrived',
+    checkedInAt: r.checked_in_at || null,
+    delayMinutes: r.delay_minutes != null ? Number(r.delay_minutes) : 0,
+    delayNote: r.delay_note || '',
+    meetLink,
+    meetReleasedAt: r.meet_released_at || null,
+    meetAvailable: !!(paid && meetReleased && (r.meet_link || '')),
+    hasReports: !!r.has_reports,
     labs: r.labs || [],
-    reportNote: r.report_note,
-    checkedInStatus: r.checked_in_status,
-    checkedInAt: r.checked_in_at,
+    reportNote: r.report_note || '',
     ...(r.data || {}),
   };
 }
@@ -276,7 +364,9 @@ function mapReqRow(r) {
     gender: r.gender,
     phone: r.phone,
     mode: r.mode,
-    preferredDate: typeof r.preferred_date === 'string' ? r.preferred_date.slice(0, 10) : r.preferred_date?.toISOString?.().slice(0, 10) || r.preferred_date,
+    preferredDate: typeof r.preferred_date === 'string'
+      ? r.preferred_date.slice(0, 10)
+      : r.preferred_date?.toISOString?.().slice(0, 10) || r.preferred_date,
     preferredTime: r.preferred_time,
     paymentNote: r.payment_note,
     reportStatus: r.report_status,
@@ -286,37 +376,211 @@ function mapReqRow(r) {
   };
 }
 
-async function insertAppointmentPg(a) {
-  await query(
-    `INSERT INTO appointments (
-      id, patient_name, age, gender, weight, chief_complaint, date, time, mode, status,
-      payment_status, fee_amount, utr_number, payment_screenshot_url, meet_link, has_reports,
-      labs, report_note, checked_in_status, checked_in_at, data
-    ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17::jsonb,$18,$19,$20,$21::jsonb)
-    ON CONFLICT (id) DO NOTHING`,
-    [
-      a.id, a.patientName, a.age || null, a.gender || null, a.weight || null, a.chiefComplaint || '',
-      a.date, a.time, a.mode, a.status || 'upcoming', a.paymentStatus || 'unpaid', a.feeAmount || 0,
-      a.utrNumber || '', a.paymentScreenshotUrl || '', a.meetLink || '', !!a.hasReports,
-      JSON.stringify(a.labs || []), a.reportNote || '', a.checkedInStatus || 'not_arrived', a.checkedInAt || '',
-      JSON.stringify({}),
-    ]
-  );
+async function seedUsersCommon(upsert) {
+  const demos = [
+    {
+      email: 'doctor@lavkare.in', password: 'demo123', name: 'Dr. Ananya Mehra', role: 'doctor',
+      username: 'dr.ananya', phone: '+91 9810000001', qualification: 'MBBS, MD (Medicine)',
+      specialization: 'General Physician', registration_number: 'DMC-28491',
+      registration_council: 'Delhi Medical Council', registration_year: 2014,
+      verification_status: 'approved', is_self_coordinator: true,
+      upi_id: 'drmehra@okaxis', online_fee: 500, in_clinic_fee: 400,
+      default_meet_url: 'https://meet.google.com/lav-kare-demo',
+    },
+    {
+      email: 'coordinator@lavkare.in', password: 'demo123', name: 'Riya Coordinator', role: 'coordinator',
+      username: 'riya.co', phone: '+91 9810000002', verification_status: 'approved',
+    },
+    {
+      email: 'patient@lavkare.in', password: 'demo123', name: 'Priya Sharma', role: 'patient',
+      username: 'priya.patient', phone: '+91 9810000003', verification_status: 'approved',
+    },
+  ];
+  for (const d of demos) {
+    const hash = await bcrypt.hash(d.password, 10);
+    await upsert({ ...d, id: uid('user'), password_hash: hash });
+  }
 }
 
-async function insertBookingPg(r) {
-  await query(
-    `INSERT INTO booking_requests (
-      id, patient_name, age, gender, phone, mode, preferred_date, preferred_time,
-      payment_note, report_status, reports_meta, status, data
-    ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb)
-    ON CONFLICT (id) DO NOTHING`,
-    [
-      r.id, r.patientName, r.age || null, r.gender || null, r.phone || '', r.mode,
-      r.preferredDate || null, r.preferredTime || null, r.paymentNote || '',
-      r.reportStatus || '', r.reportsMeta || '', r.status || 'incoming', JSON.stringify({}),
-    ]
-  );
+async function seedMemory() {
+  if (mem.users.length) return;
+  await seedUsersCommon(async (u) => {
+    if (!mem.users.find((x) => x.email === u.email)) {
+      mem.users.push({
+        ...u,
+        certificate_urls: [],
+        upi_qr_url: '',
+        created_at: new Date().toISOString(),
+        verified_at: u.verification_status === 'approved' ? new Date().toISOString() : null,
+      });
+    }
+  });
+  const doctor = mem.users.find((u) => u.role === 'doctor');
+  const coord = mem.users.find((u) => u.role === 'coordinator');
+  const patient = mem.users.find((u) => u.role === 'patient');
+  mem.doctor_coordinators.push({
+    id: uid('dc'),
+    doctor_user_id: doctor.id,
+    coordinator_user_id: coord.id,
+    status: 'approved',
+    created_at: new Date().toISOString(),
+  });
+  mem.clinic_state = {
+    doctorName: doctor.name,
+    doctorId: doctor.id,
+    doctorStatus: 'available',
+    slotCapacity: 15,
+    consultationFees: { online: 500, inClinic: 400 },
+    upi: { id: doctor.upi_id, qrCodeDataUrl: '' },
+    notification: null,
+    updatedAt: Date.now(),
+  };
+  const t = todayISO();
+  mem.appointments = [
+    {
+      id: 'apt-1',
+      patient_user_id: patient.id,
+      doctor_user_id: doctor.id,
+      booking_ref: 'LK-100001',
+      patient_name: 'Kiran Singh', age: 37, gender: 'M', weight: 74,
+      chief_complaint: 'Fever, cough', date: t, time: '10:30', mode: 'In-Clinic',
+      status: 'confirmed', payment_status: 'under_verification', fee_amount: 400,
+      utr_number: '893457120999', payment_screenshot_url: '', patient_refund_upi: '',
+      meet_link: '', meet_released_at: null, checked_in_status: 'waiting_room',
+      checked_in_at: new Date().toISOString(), delay_minutes: 0, delay_note: '',
+      has_reports: false, labs: [], report_note: '', consent_id: null, rejection_reason: '',
+    },
+    {
+      id: 'apt-2',
+      patient_user_id: patient.id,
+      doctor_user_id: doctor.id,
+      booking_ref: 'LK-100002',
+      patient_name: 'Pooja Nair', age: 29, gender: 'F', weight: 57,
+      chief_complaint: 'Migraine follow-up', date: t, time: '14:00', mode: 'Online Video',
+      status: 'confirmed', payment_status: 'verified', fee_amount: 500,
+      utr_number: '992176345002', payment_screenshot_url: '', patient_refund_upi: '',
+      meet_link: doctor.default_meet_url, meet_released_at: null,
+      checked_in_status: 'not_arrived', checked_in_at: null, delay_minutes: 0, delay_note: '',
+      has_reports: false, labs: [], report_note: '', consent_id: null, rejection_reason: '',
+    },
+    {
+      id: 'apt-3',
+      patient_user_id: patient.id,
+      doctor_user_id: doctor.id,
+      booking_ref: 'LK-100003',
+      patient_name: 'Rakesh Tiwari', age: 46, gender: 'M', weight: 82,
+      chief_complaint: 'BP review', date: t, time: '11:30', mode: 'In-Clinic',
+      status: 'under_verification', payment_status: 'under_verification', fee_amount: 400,
+      utr_number: '731009254220', payment_screenshot_url: '', patient_refund_upi: '',
+      meet_link: '', meet_released_at: null, checked_in_status: 'not_arrived',
+      checked_in_at: null, delay_minutes: 0, delay_note: '',
+      has_reports: false, labs: [], report_note: '', consent_id: null, rejection_reason: '',
+    },
+  ];
+  mem.booking_requests = [];
+}
+
+async function seedPostgres() {
+  const existing = await query('SELECT id FROM users LIMIT 1');
+  if (!existing.rows.length) {
+    await seedUsersCommon(async (u) => {
+      await query(
+        `INSERT INTO users (
+          id, email, password_hash, name, role, username, phone, qualification, specialization,
+          registration_number, registration_council, registration_year, verification_status,
+          verified_at, is_self_coordinator, upi_id, online_fee, in_clinic_fee, default_meet_url, certificate_urls
+        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,'[]'::jsonb)
+         ON CONFLICT (email) DO NOTHING`,
+        [
+          u.id, u.email, u.password_hash, u.name, u.role, u.username || null, u.phone || null,
+          u.qualification || null, u.specialization || null, u.registration_number || null,
+          u.registration_council || null, u.registration_year || null,
+          u.verification_status || 'pending',
+          u.verification_status === 'approved' ? new Date().toISOString() : null,
+          u.is_self_coordinator !== false, u.upi_id || '', u.online_fee || 500, u.in_clinic_fee || 400,
+          u.default_meet_url || '',
+        ]
+      );
+    });
+  } else {
+    // Ensure demo usernames exist on upgrades
+    await query(`UPDATE users SET username = COALESCE(username, split_part(email,'@',1)),
+      verification_status = COALESCE(NULLIF(verification_status,''), CASE WHEN role='doctor' THEN 'pending' ELSE 'approved' END)
+      WHERE username IS NULL OR verification_status IS NULL`);
+  }
+
+  const doctor = await findUserByEmail('doctor@lavkare.in');
+  const coord = await findUserByEmail('coordinator@lavkare.in');
+  if (doctor && coord) {
+    const link = await query(
+      `SELECT id FROM doctor_coordinators WHERE doctor_user_id=$1 AND coordinator_user_id=$2`,
+      [doctor.id, coord.id]
+    );
+    if (!link.rows.length) {
+      await query(
+        `INSERT INTO doctor_coordinators (id, doctor_user_id, coordinator_user_id, status)
+         VALUES ($1,$2,$3,'approved') ON CONFLICT DO NOTHING`,
+        [uid('dc'), doctor.id, coord.id]
+      );
+    }
+    // Mark seed doctor approved + fees if blank
+    await query(
+      `UPDATE users SET verification_status='approved',
+        verified_at=COALESCE(verified_at, NOW()),
+        registration_number=COALESCE(NULLIF(registration_number,''),'DMC-28491'),
+        registration_council=COALESCE(NULLIF(registration_council,''),'Delhi Medical Council'),
+        qualification=COALESCE(NULLIF(qualification,''),'MBBS, MD (Medicine)'),
+        specialization=COALESCE(NULLIF(specialization,''),'General Physician'),
+        upi_id=COALESCE(NULLIF(upi_id,''),'drmehra@okaxis'),
+        default_meet_url=COALESCE(NULLIF(default_meet_url,''),'https://meet.google.com/lav-kare-demo'),
+        username=COALESCE(username,'dr.ananya')
+       WHERE id=$1`,
+      [doctor.id]
+    );
+  }
+
+  const cs = await query('SELECT id FROM clinic_state WHERE id = 1');
+  if (!cs.rows.length) {
+    await query(
+      `INSERT INTO clinic_state (id, doctor_name, doctor_id, doctor_status, slot_capacity, online_fee, in_clinic_fee, upi_id, payload)
+       VALUES (1, $1, $2, 'available', 15, 500, 400, $3, $4::jsonb)`,
+      [doctor?.name || 'Dr. Ananya Mehra', doctor?.id || 'LK-DOC', doctor?.upi_id || 'drmehra@okaxis', JSON.stringify({})]
+    );
+  }
+
+  const ap = await query('SELECT id FROM appointments LIMIT 1');
+  if (!ap.rows.length && doctor && (await findUserByEmail('patient@lavkare.in'))) {
+    const patient = await findUserByEmail('patient@lavkare.in');
+    const t = todayISO();
+    const seeds = [
+      {
+        id: 'apt-1', patientName: 'Kiran Singh', age: 37, gender: 'M', weight: 74,
+        chiefComplaint: 'Fever, cough', date: t, time: '10:30', mode: 'In-Clinic',
+        status: 'confirmed', paymentStatus: 'under_verification', feeAmount: 400,
+        utrNumber: '893457120999', bookingRef: 'LK-100001',
+      },
+      {
+        id: 'apt-2', patientName: 'Pooja Nair', age: 29, gender: 'F', weight: 57,
+        chiefComplaint: 'Migraine follow-up', date: t, time: '14:00', mode: 'Online Video',
+        status: 'confirmed', paymentStatus: 'verified', feeAmount: 500,
+        utrNumber: '992176345002', bookingRef: 'LK-100002',
+        meetLink: doctor.default_meet_url || 'https://meet.google.com/lav-kare-demo',
+      },
+      {
+        id: 'apt-3', patientName: 'Rakesh Tiwari', age: 46, gender: 'M', weight: 82,
+        chiefComplaint: 'BP review', date: t, time: '11:30', mode: 'In-Clinic',
+        status: 'under_verification', paymentStatus: 'under_verification', feeAmount: 400,
+        utrNumber: '731009254220', bookingRef: 'LK-100003',
+      },
+    ];
+    for (const a of seeds) {
+      await insertAppointmentPg({
+        ...a,
+        patientUserId: patient.id,
+        doctorUserId: doctor.id,
+      });
+    }
+  }
 }
 
 async function findUserByEmail(email) {
@@ -325,9 +589,386 @@ async function findUserByEmail(email) {
   return res.rows[0] || null;
 }
 
+async function createUser(input) {
+  const email = String(input.email || '').trim().toLowerCase();
+  const password = String(input.password || '');
+  const name = String(input.name || '').trim();
+  const role = String(input.role || 'patient');
+  if (!email || !password || password.length < 6 || !name) {
+    const err = new Error('Name, email, and password (min 6 chars) are required');
+    err.status = 400;
+    throw err;
+  }
+  if (!['patient', 'doctor', 'coordinator'].includes(role)) {
+    const err = new Error('Invalid role');
+    err.status = 400;
+    throw err;
+  }
+  if (await findUserByEmail(email)) {
+    const err = new Error('Email already registered');
+    err.status = 409;
+    throw err;
+  }
+  let username = String(input.username || '').replace(/^@/, '').trim().toLowerCase();
+  if (!username) username = email.split('@')[0].replace(/[^a-z0-9._-]/gi, '').slice(0, 24) || uid('u');
+  if (await findUserByUsername(username)) {
+    username = `${username}${Math.floor(Math.random() * 900 + 100)}`;
+  }
+  const password_hash = await bcrypt.hash(password, 10);
+  const verification_status = role === 'doctor' ? 'pending' : 'approved';
+  const row = {
+    id: uid('user'),
+    email,
+    password_hash,
+    name,
+    role,
+    username,
+    phone: input.phone || '',
+    qualification: input.qualification || '',
+    specialization: input.specialization || '',
+    registration_number: input.registrationNumber || '',
+    registration_council: input.registrationCouncil || '',
+    registration_year: input.registrationYear || null,
+    verification_status,
+    verified_at: verification_status === 'approved' ? new Date().toISOString() : null,
+    verified_by: null,
+    certificate_urls: [],
+    is_self_coordinator: role === 'doctor' ? true : true,
+    upi_id: '',
+    upi_qr_url: '',
+    online_fee: 500,
+    in_clinic_fee: 400,
+    default_meet_url: '',
+    created_at: new Date().toISOString(),
+  };
+  if (usingMemory) {
+    mem.users.push(row);
+    return row;
+  }
+  await query(
+    `INSERT INTO users (
+      id, email, password_hash, name, role, username, phone, qualification, specialization,
+      registration_number, registration_council, registration_year, verification_status,
+      verified_at, is_self_coordinator, upi_id, online_fee, in_clinic_fee, default_meet_url, certificate_urls
+    ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,'[]'::jsonb)`,
+    [
+      row.id, row.email, row.password_hash, row.name, row.role, row.username, row.phone || null,
+      row.qualification || null, row.specialization || null, row.registration_number || null,
+      row.registration_council || null, row.registration_year || null, row.verification_status,
+      row.verified_at, row.is_self_coordinator !== false, '', 500, 400, '',
+    ]
+  );
+  return findUserById(row.id);
+}
+
+async function listPendingDoctors() {
+  if (usingMemory) {
+    return mem.users.filter((u) => u.role === 'doctor' && u.verification_status === 'pending').map(publicDoctorCard);
+  }
+  const res = await query(
+    `SELECT * FROM users WHERE role='doctor' AND verification_status='pending' ORDER BY created_at DESC`
+  );
+  return res.rows.map(publicDoctorCard);
+}
+
+async function findUserById(id) {
+  if (usingMemory) return mem.users.find((u) => u.id === id) || null;
+  const res = await query('SELECT * FROM users WHERE id=$1 LIMIT 1', [id]);
+  return res.rows[0] || null;
+}
+
+async function findUserByUsername(username) {
+  const u = String(username || '').replace(/^@/, '').trim().toLowerCase();
+  if (!u) return null;
+  if (usingMemory) return mem.users.find((x) => String(x.username || '').toLowerCase() === u) || null;
+  const res = await query('SELECT * FROM users WHERE lower(username) = $1 LIMIT 1', [u]);
+  return res.rows[0] || null;
+}
+
+async function listDoctors({ verifiedOnly = true } = {}) {
+  if (usingMemory) {
+    return mem.users
+      .filter((u) => u.role === 'doctor' && (!verifiedOnly || u.verification_status === 'approved'))
+      .map(publicDoctorCard);
+  }
+  const res = await query(
+    verifiedOnly
+      ? `SELECT * FROM users WHERE role='doctor' AND verification_status='approved' ORDER BY name`
+      : `SELECT * FROM users WHERE role='doctor' ORDER BY name`
+  );
+  return res.rows.map(publicDoctorCard);
+}
+
+async function updateUser(id, patch, actor) {
+  const user = await findUserById(id);
+  if (!user) return null;
+  const next = {
+    name: patch.name != null ? patch.name : user.name,
+    username: patch.username != null ? String(patch.username).replace(/^@/, '').trim() : user.username,
+    phone: patch.phone != null ? patch.phone : user.phone,
+    qualification: patch.qualification != null ? patch.qualification : user.qualification,
+    specialization: patch.specialization != null ? patch.specialization : user.specialization,
+    registration_number: patch.registrationNumber != null ? patch.registrationNumber : user.registration_number,
+    registration_council: patch.registrationCouncil != null ? patch.registrationCouncil : user.registration_council,
+    registration_year: patch.registrationYear != null ? patch.registrationYear : user.registration_year,
+    certificate_urls: patch.certificateUrls != null ? patch.certificateUrls : (user.certificate_urls || []),
+    is_self_coordinator: patch.isSelfCoordinator != null ? !!patch.isSelfCoordinator : user.is_self_coordinator,
+    upi_id: patch.upiId != null ? patch.upiId : user.upi_id,
+    upi_qr_url: patch.upiQrUrl != null ? patch.upiQrUrl : user.upi_qr_url,
+    online_fee: patch.onlineFee != null ? Number(patch.onlineFee) : user.online_fee,
+    in_clinic_fee: patch.inClinicFee != null ? Number(patch.inClinicFee) : user.in_clinic_fee,
+    default_meet_url: patch.defaultMeetUrl != null ? patch.defaultMeetUrl : user.default_meet_url,
+    verification_status: patch.verificationStatus != null ? patch.verificationStatus : user.verification_status,
+    verified_at: patch.verifiedAt != null ? patch.verifiedAt : user.verified_at,
+    verified_by: patch.verifiedBy != null ? patch.verifiedBy : user.verified_by,
+  };
+
+  if (usingMemory) {
+    Object.assign(user, next);
+    await audit(actor, 'user.update', { id });
+    return publicUser(user);
+  }
+  await query(
+    `UPDATE users SET
+      name=$2, username=$3, phone=$4, qualification=$5, specialization=$6,
+      registration_number=$7, registration_council=$8, registration_year=$9,
+      certificate_urls=$10::jsonb, is_self_coordinator=$11, upi_id=$12, upi_qr_url=$13,
+      online_fee=$14, in_clinic_fee=$15, default_meet_url=$16,
+      verification_status=$17, verified_at=$18, verified_by=$19
+     WHERE id=$1`,
+    [
+      id, next.name, next.username || null, next.phone || null, next.qualification || null,
+      next.specialization || null, next.registration_number || null, next.registration_council || null,
+      next.registration_year || null, JSON.stringify(next.certificate_urls || []),
+      next.is_self_coordinator !== false, next.upi_id || '', next.upi_qr_url || '',
+      next.online_fee ?? 500, next.in_clinic_fee ?? 400, next.default_meet_url || '',
+      next.verification_status || 'pending', next.verified_at || null, next.verified_by || null,
+    ]
+  );
+  await audit(actor, 'user.update', { id });
+  return publicUser(await findUserById(id));
+}
+
+async function createConsent({ userId, role, appointmentId, consentType, policyVersion, ip, userAgent }) {
+  const row = {
+    id: uid('consent'),
+    user_id: userId,
+    role,
+    appointment_id: appointmentId || null,
+    consent_type: consentType,
+    policy_version: policyVersion,
+    accepted_at: new Date().toISOString(),
+    ip_address: ip || null,
+    user_agent: userAgent || null,
+  };
+  if (usingMemory) {
+    mem.consents.push(row);
+    return row;
+  }
+  await query(
+    `INSERT INTO consents (id, user_id, role, appointment_id, consent_type, policy_version, ip_address, user_agent)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+    [row.id, row.user_id, row.role, row.appointment_id, row.consent_type, row.policy_version, row.ip_address, row.user_agent]
+  );
+  return row;
+}
+
+async function hasConsent(userId, consentType, policyVersion) {
+  if (usingMemory) {
+    return mem.consents.some(
+      (c) => c.user_id === userId && c.consent_type === consentType
+        && (!policyVersion || c.policy_version === policyVersion)
+    );
+  }
+  const res = await query(
+    policyVersion
+      ? `SELECT 1 FROM consents WHERE user_id=$1 AND consent_type=$2 AND policy_version=$3 LIMIT 1`
+      : `SELECT 1 FROM consents WHERE user_id=$1 AND consent_type=$2 LIMIT 1`,
+    policyVersion ? [userId, consentType, policyVersion] : [userId, consentType]
+  );
+  return !!res.rows.length;
+}
+
+async function listUserConsents(userId) {
+  if (usingMemory) return mem.consents.filter((c) => c.user_id === userId);
+  const res = await query(
+    `SELECT id, consent_type, policy_version, accepted_at, appointment_id
+     FROM consents WHERE user_id=$1 ORDER BY accepted_at DESC`,
+    [userId]
+  );
+  return res.rows;
+}
+
+async function savePushSubscription(userId, sub, userAgent) {
+  const endpoint = sub?.endpoint;
+  const p256dh = sub?.keys?.p256dh;
+  const auth = sub?.keys?.auth;
+  if (!endpoint || !p256dh || !auth) {
+    const err = new Error('Invalid push subscription');
+    err.status = 400;
+    throw err;
+  }
+  const row = {
+    id: uid('push'),
+    user_id: userId,
+    endpoint,
+    p256dh,
+    auth,
+    user_agent: userAgent || null,
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString(),
+  };
+  if (usingMemory) {
+    const i = mem.push_subscriptions.findIndex((x) => x.endpoint === endpoint);
+    if (i >= 0) mem.push_subscriptions[i] = { ...mem.push_subscriptions[i], ...row, id: mem.push_subscriptions[i].id };
+    else mem.push_subscriptions.push(row);
+    return row;
+  }
+  await query(
+    `INSERT INTO push_subscriptions (id, user_id, endpoint, p256dh, auth, user_agent)
+     VALUES ($1,$2,$3,$4,$5,$6)
+     ON CONFLICT (endpoint) DO UPDATE SET
+       user_id=EXCLUDED.user_id, p256dh=EXCLUDED.p256dh, auth=EXCLUDED.auth,
+       user_agent=EXCLUDED.user_agent, updated_at=NOW()`,
+    [row.id, userId, endpoint, p256dh, auth, userAgent || null]
+  );
+  return row;
+}
+
+async function deletePushSubscription(userId, endpoint) {
+  if (usingMemory) {
+    mem.push_subscriptions = mem.push_subscriptions.filter(
+      (x) => !(x.user_id === userId && (!endpoint || x.endpoint === endpoint))
+    );
+    return;
+  }
+  if (endpoint) {
+    await query(`DELETE FROM push_subscriptions WHERE user_id=$1 AND endpoint=$2`, [userId, endpoint]);
+  } else {
+    await query(`DELETE FROM push_subscriptions WHERE user_id=$1`, [userId]);
+  }
+}
+
+async function listPushSubscriptions(userId) {
+  if (usingMemory) return mem.push_subscriptions.filter((x) => x.user_id === userId);
+  const res = await query(`SELECT * FROM push_subscriptions WHERE user_id=$1`, [userId]);
+  return res.rows;
+}
+
+async function linkCoordinator(doctorUserId, coordinatorUsername, actor) {
+  const coord = await findUserByUsername(coordinatorUsername);
+  if (!coord || coord.role !== 'coordinator') {
+    const err = new Error('Coordinator username not found');
+    err.status = 404;
+    throw err;
+  }
+  const existing = usingMemory
+    ? mem.doctor_coordinators.find((l) => l.doctor_user_id === doctorUserId && l.coordinator_user_id === coord.id)
+    : (await query(
+        `SELECT * FROM doctor_coordinators WHERE doctor_user_id=$1 AND coordinator_user_id=$2`,
+        [doctorUserId, coord.id]
+      )).rows[0];
+
+  if (existing) {
+    if (usingMemory) {
+      existing.status = 'approved';
+      await audit(actor, 'coordinator.link', { doctorUserId, coordinatorId: coord.id });
+      return { ...existing, coordinator: publicUser(coord) };
+    }
+    await query(`UPDATE doctor_coordinators SET status='approved' WHERE id=$1`, [existing.id]);
+    await audit(actor, 'coordinator.link', { doctorUserId, coordinatorId: coord.id });
+    return { ...existing, status: 'approved', coordinator: publicUser(coord) };
+  }
+
+  const row = {
+    id: uid('dc'),
+    doctor_user_id: doctorUserId,
+    coordinator_user_id: coord.id,
+    status: 'approved',
+    created_at: new Date().toISOString(),
+  };
+  if (usingMemory) {
+    mem.doctor_coordinators.push(row);
+  } else {
+    await query(
+      `INSERT INTO doctor_coordinators (id, doctor_user_id, coordinator_user_id, status)
+       VALUES ($1,$2,$3,'approved')`,
+      [row.id, row.doctor_user_id, row.coordinator_user_id]
+    );
+  }
+  await audit(actor, 'coordinator.link', { doctorUserId, coordinatorId: coord.id });
+  return { ...row, coordinator: publicUser(coord) };
+}
+
+async function listDoctorCoordinators(doctorUserId) {
+  if (usingMemory) {
+    return mem.doctor_coordinators
+      .filter((l) => l.doctor_user_id === doctorUserId && l.status === 'approved')
+      .map((l) => ({ ...l, coordinator: publicUser(mem.users.find((u) => u.id === l.coordinator_user_id)) }));
+  }
+  const res = await query(
+    `SELECT dc.*, u.email, u.name, u.username, u.phone, u.role
+     FROM doctor_coordinators dc
+     JOIN users u ON u.id = dc.coordinator_user_id
+     WHERE dc.doctor_user_id=$1 AND dc.status='approved'`,
+    [doctorUserId]
+  );
+  return res.rows.map((r) => ({
+    id: r.id,
+    doctor_user_id: r.doctor_user_id,
+    coordinator_user_id: r.coordinator_user_id,
+    status: r.status,
+    created_at: r.created_at,
+    coordinator: publicUser({
+      id: r.coordinator_user_id, email: r.email, name: r.name, username: r.username,
+      phone: r.phone, role: r.role, verification_status: 'approved',
+    }),
+  }));
+}
+
+async function listCoordinatorDoctors(coordinatorUserId) {
+  if (usingMemory) {
+    return mem.doctor_coordinators
+      .filter((l) => l.coordinator_user_id === coordinatorUserId && l.status === 'approved')
+      .map((l) => publicDoctorCard(mem.users.find((u) => u.id === l.doctor_user_id)))
+      .filter(Boolean);
+  }
+  const res = await query(
+    `SELECT u.* FROM doctor_coordinators dc
+     JOIN users u ON u.id = dc.doctor_user_id
+     WHERE dc.coordinator_user_id=$1 AND dc.status='approved'`,
+    [coordinatorUserId]
+  );
+  return res.rows.map(publicDoctorCard);
+}
+
+async function doctorAllowsCoordinator(doctorUserId, coordinatorUserId) {
+  if (usingMemory) {
+    return mem.doctor_coordinators.some(
+      (l) => l.doctor_user_id === doctorUserId && l.coordinator_user_id === coordinatorUserId && l.status === 'approved'
+    );
+  }
+  const res = await query(
+    `SELECT 1 FROM doctor_coordinators WHERE doctor_user_id=$1 AND coordinator_user_id=$2 AND status='approved' LIMIT 1`,
+    [doctorUserId, coordinatorUserId]
+  );
+  return !!res.rows.length;
+}
+
+function buildUpiIntent({ upiId, payeeName, amount, bookingRef: ref }) {
+  const pa = encodeURIComponent(String(upiId || '').trim());
+  const pn = encodeURIComponent(String(payeeName || 'LavKare Doctor').slice(0, 50));
+  const am = encodeURIComponent(String(Number(amount) || 0));
+  const tn = encodeURIComponent(String(ref || 'LK'));
+  return `upi://pay?pa=${pa}&pn=${pn}&am=${am}&cu=INR&tn=${tn}`;
+}
+
 async function audit(actor, action, meta = {}) {
   if (usingMemory) {
-    mem.audit_events.push({ actor_id: actor?.id, actor_role: actor?.role, action, meta, created_at: new Date().toISOString() });
+    mem.audit_events.push({
+      actor_id: actor?.id, actor_role: actor?.role, action, meta,
+      created_at: new Date().toISOString(),
+    });
     return;
   }
   await query(
@@ -336,8 +977,13 @@ async function audit(actor, action, meta = {}) {
   );
 }
 
-async function getClinicState() {
-  if (usingMemory) return { ...mem.clinic_state, appointments: mem.appointments };
+async function getClinicState(viewerRole) {
+  if (usingMemory) {
+    return {
+      ...mem.clinic_state,
+      appointments: mem.appointments.map((r) => mapApptRow(r, { viewerRole })),
+    };
+  }
   const cs = await query('SELECT * FROM clinic_state WHERE id = 1');
   const row = cs.rows[0];
   const ap = await query('SELECT * FROM appointments ORDER BY date, time');
@@ -350,7 +996,7 @@ async function getClinicState() {
     upi: { id: row.upi_id || '', qrCodeDataUrl: row.upi_qr_data_url || '' },
     notification: row.notification,
     updatedAt: new Date(row.updated_at).getTime(),
-    appointments: ap.rows.map(mapApptRow),
+    appointments: ap.rows.map((r) => mapApptRow(r, { viewerRole })),
     ...(row.payload || {}),
   };
 }
@@ -358,11 +1004,13 @@ async function getClinicState() {
 async function putClinicState(patch, actor) {
   if (usingMemory) {
     mem.clinic_state = { ...mem.clinic_state, ...patch, updatedAt: Date.now() };
-    if (Array.isArray(patch.appointments)) mem.appointments = patch.appointments;
+    if (Array.isArray(patch.appointments)) {
+      // Keep memory appointments authoritative via patchAppointment paths
+    }
     await audit(actor, 'clinic_state.put', { keys: Object.keys(patch) });
-    return getClinicState();
+    return getClinicState(actor?.role);
   }
-  const current = await getClinicState();
+  const current = await getClinicState(actor?.role);
   const next = { ...current, ...patch, updatedAt: Date.now() };
   await query(
     `UPDATE clinic_state SET
@@ -378,82 +1026,398 @@ async function putClinicState(patch, actor) {
       JSON.stringify({}),
     ]
   );
-  if (Array.isArray(patch.appointments)) {
-    for (const a of patch.appointments) {
-      await query(
-        `INSERT INTO appointments (
-          id, patient_name, age, gender, weight, chief_complaint, date, time, mode, status,
-          payment_status, fee_amount, utr_number, payment_screenshot_url, meet_link, has_reports,
-          labs, report_note, checked_in_status, checked_in_at, data, updated_at
-        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17::jsonb,$18,$19,$20,$21::jsonb,NOW())
-        ON CONFLICT (id) DO UPDATE SET
-          patient_name=EXCLUDED.patient_name, age=EXCLUDED.age, gender=EXCLUDED.gender, weight=EXCLUDED.weight,
-          chief_complaint=EXCLUDED.chief_complaint, date=EXCLUDED.date, time=EXCLUDED.time, mode=EXCLUDED.mode,
-          status=EXCLUDED.status, payment_status=EXCLUDED.payment_status, fee_amount=EXCLUDED.fee_amount,
-          utr_number=EXCLUDED.utr_number, payment_screenshot_url=EXCLUDED.payment_screenshot_url,
-          meet_link=EXCLUDED.meet_link, has_reports=EXCLUDED.has_reports, labs=EXCLUDED.labs,
-          report_note=EXCLUDED.report_note, checked_in_status=EXCLUDED.checked_in_status,
-          checked_in_at=EXCLUDED.checked_in_at, updated_at=NOW()`,
-        [
-          a.id, a.patientName, a.age || null, a.gender || null, a.weight || null, a.chiefComplaint || '',
-          a.date, a.time, a.mode, a.status || 'upcoming', a.paymentStatus || 'unpaid', a.feeAmount || 0,
-          a.utrNumber || '', a.paymentScreenshotUrl || '', a.meetLink || '', !!a.hasReports,
-          JSON.stringify(a.labs || []), a.reportNote || '', a.checkedInStatus || 'not_arrived', a.checkedInAt || '',
-          JSON.stringify({}),
-        ]
-      );
-    }
-  }
   await audit(actor, 'clinic_state.put', { keys: Object.keys(patch) });
-  return getClinicState();
+  return getClinicState(actor?.role);
 }
 
-async function listAppointments() {
-  if (usingMemory) return [...mem.appointments];
-  const res = await query('SELECT * FROM appointments ORDER BY date, time');
-  return res.rows.map(mapApptRow);
+async function insertAppointmentPg(a) {
+  await query(
+    `INSERT INTO appointments (
+      id, patient_name, age, gender, weight, chief_complaint, date, time, mode, status,
+      payment_status, fee_amount, utr_number, payment_screenshot_url, meet_link, has_reports,
+      labs, report_note, checked_in_status, checked_in_at, data,
+      patient_user_id, doctor_user_id, booking_ref, consent_id, patient_refund_upi,
+      rejection_reason, delay_minutes, delay_note, meet_released_at
+    ) VALUES (
+      $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17::jsonb,$18,$19,$20,$21::jsonb,
+      $22,$23,$24,$25,$26,$27,$28,$29,$30
+    ) ON CONFLICT (id) DO NOTHING`,
+    [
+      a.id, a.patientName, a.age || null, a.gender || null, a.weight || null, a.chiefComplaint || '',
+      a.date, a.time, a.mode, a.status || 'pending_payment',
+      a.paymentStatus || 'unpaid', a.feeAmount || 0, a.utrNumber || '', a.paymentScreenshotUrl || '',
+      a.meetLink || '', !!a.hasReports, JSON.stringify(a.labs || []), a.reportNote || '',
+      a.checkedInStatus || 'not_arrived', a.checkedInAt || null, JSON.stringify({}),
+      a.patientUserId || null, a.doctorUserId || null, a.bookingRef || bookingRef(),
+      a.consentId || null, a.patientRefundUpi || '', a.rejectionReason || '',
+      a.delayMinutes || 0, a.delayNote || '', a.meetReleasedAt || null,
+    ]
+  );
+  if (a.patientPhone) {
+    await query(
+      `UPDATE appointments SET data = COALESCE(data,'{}'::jsonb) || $2::jsonb WHERE id=$1`,
+      [a.id, JSON.stringify({ patientPhone: a.patientPhone })]
+    );
+  }
+}
+
+function toMemAppt(a) {
+  return {
+    id: a.id,
+    patient_user_id: a.patientUserId || null,
+    doctor_user_id: a.doctorUserId || null,
+    booking_ref: a.bookingRef || bookingRef(),
+    consent_id: a.consentId || null,
+    patient_name: a.patientName,
+    age: a.age || null,
+    gender: a.gender || null,
+    weight: a.weight || null,
+    chief_complaint: a.chiefComplaint || '',
+    date: a.date,
+    time: a.time,
+    mode: a.mode,
+    status: a.status || 'pending_payment',
+    payment_status: a.paymentStatus || 'unpaid',
+    fee_amount: a.feeAmount || 0,
+    utr_number: a.utrNumber || '',
+    payment_screenshot_url: a.paymentScreenshotUrl || '',
+    patient_refund_upi: a.patientRefundUpi || '',
+    rejection_reason: a.rejectionReason || '',
+    meet_link: a.meetLink || '',
+    meet_released_at: a.meetReleasedAt || null,
+    has_reports: !!a.hasReports,
+    labs: a.labs || [],
+    report_note: a.reportNote || '',
+    checked_in_status: a.checkedInStatus || 'not_arrived',
+    checked_in_at: a.checkedInAt || null,
+    delay_minutes: a.delayMinutes || 0,
+    delay_note: a.delayNote || '',
+    data: a.patientPhone ? { patientPhone: a.patientPhone } : {},
+  };
+}
+
+async function listAppointments({ viewerRole, patientUserId, doctorUserId } = {}) {
+  let rows;
+  if (usingMemory) {
+    rows = [...mem.appointments];
+  } else {
+    const res = await query('SELECT * FROM appointments ORDER BY date, time');
+    rows = res.rows;
+  }
+  if (patientUserId) rows = rows.filter((r) => (r.patient_user_id || r.patientUserId) === patientUserId);
+  if (doctorUserId) rows = rows.filter((r) => (r.doctor_user_id || r.doctorUserId) === doctorUserId);
+  return rows.map((r) => mapApptRow(r, { viewerRole }));
+}
+
+async function getAppointment(id, viewerRole) {
+  if (usingMemory) {
+    const r = mem.appointments.find((x) => x.id === id);
+    return r ? mapApptRow(r, { viewerRole }) : null;
+  }
+  const res = await query('SELECT * FROM appointments WHERE id=$1', [id]);
+  if (!res.rows.length) return null;
+  return mapApptRow(res.rows[0], { viewerRole });
+}
+
+async function getAppointmentRaw(id) {
+  if (usingMemory) return mem.appointments.find((x) => x.id === id) || null;
+  const res = await query('SELECT * FROM appointments WHERE id=$1', [id]);
+  return res.rows[0] || null;
+}
+
+async function createBooking(payload, actor, meta = {}) {
+  const doctor = await findUserById(payload.doctorUserId);
+  if (!doctor || doctor.role !== 'doctor') {
+    const err = new Error('Doctor not found');
+    err.status = 404;
+    throw err;
+  }
+  if (doctor.verification_status !== 'approved') {
+    const err = new Error('Doctor is not verified yet');
+    err.status = 403;
+    throw err;
+  }
+
+  const patientUser = await findUserById(actor.id);
+
+  const mode = payload.mode === 'In-Clinic' || payload.mode === 'in_clinic' ? 'In-Clinic' : 'Online Video';
+  const fee = mode === 'In-Clinic'
+    ? Number(doctor.in_clinic_fee || 400)
+    : Number(doctor.online_fee || 500);
+  const ref = bookingRef();
+
+  if (!meta.telemedicineConsent || !meta.paymentHonestyConsent) {
+    const err = new Error('Telemedicine/DPDP consent and Payment Honesty Declaration are required');
+    err.status = 400;
+    throw err;
+  }
+
+  const policyVersion = meta.policyVersion || '2026-04-01';
+  const consentTele = await createConsent({
+    userId: actor.id,
+    role: actor.role,
+    appointmentId: null,
+    consentType: 'patient_telemedicine',
+    policyVersion,
+    ip: meta.ip,
+    userAgent: meta.userAgent,
+  });
+  await createConsent({
+    userId: actor.id,
+    role: actor.role,
+    appointmentId: null,
+    consentType: 'patient_payment_honesty',
+    policyVersion,
+    ip: meta.ip,
+    userAgent: meta.userAgent,
+  });
+  await createConsent({
+    userId: actor.id,
+    role: actor.role,
+    appointmentId: null,
+    consentType: 'patient_booking',
+    policyVersion,
+    ip: meta.ip,
+    userAgent: meta.userAgent,
+  });
+
+  const a = {
+    id: uid('apt'),
+    patientUserId: actor.id,
+    doctorUserId: doctor.id,
+    bookingRef: ref,
+    consentId: consentTele.id,
+    patientName: payload.patientName || actor.name || patientUser?.name,
+    age: payload.age || null,
+    gender: payload.gender || null,
+    weight: payload.weight || null,
+    patientPhone: payload.phone || patientUser?.phone || '',
+    chiefComplaint: payload.chiefComplaint || '',
+    date: payload.date,
+    time: payload.time,
+    mode,
+    status: 'pending_payment',
+    paymentStatus: 'unpaid',
+    feeAmount: fee,
+    utrNumber: '',
+    paymentScreenshotUrl: '',
+    patientRefundUpi: '',
+    meetLink: doctor.default_meet_url || '',
+    meetReleasedAt: null,
+    hasReports: !!payload.hasReports,
+    labs: payload.labs || [],
+    reportNote: payload.reportNote || '',
+    checkedInStatus: 'not_arrived',
+    checkedInAt: null,
+    delayMinutes: 0,
+    delayNote: '',
+  };
+
+  if (usingMemory) {
+    mem.appointments.push(toMemAppt(a));
+  } else {
+    await insertAppointmentPg(a);
+  }
+  await audit(actor, 'appointment.book', { id: a.id, bookingRef: ref });
+
+  const upiIntent = buildUpiIntent({
+    upiId: doctor.upi_id,
+    payeeName: doctor.name,
+    amount: fee,
+    bookingRef: ref,
+  });
+
+  return {
+    appointment: await getAppointment(a.id, actor.role),
+    payment: {
+      upiId: doctor.upi_id || '',
+      upiQrUrl: doctor.upi_qr_url || '',
+      upiIntent,
+      amount: fee,
+      bookingRef: ref,
+      payeeName: doctor.name,
+      doctorRegistration: doctor.registration_number || '',
+      doctorCouncil: doctor.registration_council || '',
+    },
+  };
+}
+
+async function submitPayment(id, body, actor) {
+  const raw = await getAppointmentRaw(id);
+  if (!raw) return null;
+  const patientId = raw.patient_user_id || raw.patientUserId;
+  if (actor.role === 'patient' && patientId !== actor.id) {
+    const err = new Error('Forbidden');
+    err.status = 403;
+    throw err;
+  }
+  const utr = String(body.utrNumber || '').trim();
+  if (!utr || utr.length < 6) {
+    const err = new Error('UTR number is required');
+    err.status = 400;
+    throw err;
+  }
+  const patch = {
+    utrNumber: utr,
+    paymentScreenshotUrl: body.paymentScreenshotUrl || '',
+    patientRefundUpi: body.patientRefundUpi || '',
+    paymentStatus: 'under_verification',
+    status: 'under_verification',
+  };
+  return patchAppointment(id, patch, actor);
+}
+
+async function decidePayment(id, decision, body, actor) {
+  const raw = await getAppointmentRaw(id);
+  if (!raw) return null;
+  let patch = {};
+  if (decision === 'accept') {
+    patch = { paymentStatus: 'verified', status: 'confirmed', rejectionReason: '' };
+  } else if (decision === 'reject_refund') {
+    patch = {
+      paymentStatus: 'verified_refund_due',
+      status: 'rejected_refund_due',
+      rejectionReason: body.reason || '',
+    };
+  } else if (decision === 'reject_unpaid') {
+    patch = {
+      paymentStatus: 'rejected_unpaid',
+      status: 'rejected_unpaid',
+      rejectionReason: body.reason || 'Payment not received',
+    };
+  } else {
+    const err = new Error('Invalid decision');
+    err.status = 400;
+    throw err;
+  }
+  const a = await patchAppointment(id, patch, actor);
+  await audit(actor, 'appointment.payment_decision', { id, decision });
+  return a;
+}
+
+async function checkIn(id, actor) {
+  const raw = await getAppointmentRaw(id);
+  if (!raw) return null;
+  const patientId = raw.patient_user_id || raw.patientUserId;
+  if (actor.role === 'patient' && patientId !== actor.id) {
+    const err = new Error('Forbidden');
+    err.status = 403;
+    throw err;
+  }
+  const paymentStatus = raw.payment_status || raw.paymentStatus;
+  const status = raw.status;
+  if (paymentStatus !== 'verified' || !['confirmed', 'checked_in'].includes(status)) {
+    const err = new Error('Appointment must be confirmed and paid before check-in');
+    err.status = 400;
+    throw err;
+  }
+  // 15-minute window before slot
+  const date = typeof raw.date === 'string' ? raw.date.slice(0, 10) : raw.date?.toISOString?.().slice(0, 10);
+  const time = raw.time;
+  const slot = new Date(`${date}T${time}:00`);
+  const earliest = new Date(slot.getTime() - 15 * 60 * 1000);
+  if (Date.now() < earliest.getTime() && process.env.ALLOW_EARLY_CHECKIN !== 'true') {
+    const err = new Error('Check-in opens 15 minutes before your slot');
+    err.status = 400;
+    err.code = 'TOO_EARLY';
+    err.opensAt = earliest.toISOString();
+    throw err;
+  }
+  return patchAppointment(id, {
+    status: 'checked_in',
+    checkedInStatus: 'waiting_room',
+    checkedInAt: new Date().toISOString(),
+  }, actor);
+}
+
+async function setDelay(id, { minutes, note }, actor) {
+  return patchAppointment(id, {
+    delayMinutes: Number(minutes) || 0,
+    delayNote: note || '',
+  }, actor);
+}
+
+async function releaseMeet(id, actor, meetLinkOverride) {
+  const raw = await getAppointmentRaw(id);
+  if (!raw) return null;
+  const paymentStatus = raw.payment_status || raw.paymentStatus;
+  if (paymentStatus !== 'verified') {
+    const err = new Error('Meet link can only be shared for verified paid appointments');
+    err.status = 400;
+    throw err;
+  }
+  let meet = meetLinkOverride || raw.meet_link || raw.meetLink || '';
+  if (!meet) {
+    const doctor = await findUserById(raw.doctor_user_id || raw.doctorUserId);
+    meet = doctor?.default_meet_url || '';
+  }
+  if (!meet) {
+    const err = new Error('No Meet URL configured');
+    err.status = 400;
+    throw err;
+  }
+  return patchAppointment(id, {
+    meetLink: meet,
+    meetReleasedAt: new Date().toISOString(),
+  }, actor);
 }
 
 async function upsertAppointment(a, actor) {
   if (!a.id) a.id = uid('apt');
+  if (!a.bookingRef) a.bookingRef = bookingRef();
   if (usingMemory) {
     const i = mem.appointments.findIndex((x) => x.id === a.id);
-    if (i >= 0) mem.appointments[i] = { ...mem.appointments[i], ...a };
-    else mem.appointments.push(a);
+    const row = toMemAppt({ ...a });
+    if (i >= 0) mem.appointments[i] = { ...mem.appointments[i], ...row };
+    else mem.appointments.push(row);
     await audit(actor, 'appointment.upsert', { id: a.id });
-    return a;
+    return mapApptRow(mem.appointments.find((x) => x.id === a.id), { viewerRole: actor?.role });
   }
   await insertAppointmentPg(a);
   await query(
     `UPDATE appointments SET
       patient_name=$2, age=$3, gender=$4, weight=$5, chief_complaint=$6, date=$7, time=$8, mode=$9, status=$10,
       payment_status=$11, fee_amount=$12, utr_number=$13, payment_screenshot_url=$14, meet_link=$15, has_reports=$16,
-      labs=$17::jsonb, report_note=$18, checked_in_status=$19, checked_in_at=$20, updated_at=NOW()
+      labs=$17::jsonb, report_note=$18, checked_in_status=$19, checked_in_at=$20,
+      patient_user_id=$21, doctor_user_id=$22, booking_ref=$23, consent_id=$24, patient_refund_upi=$25,
+      rejection_reason=$26, delay_minutes=$27, delay_note=$28, meet_released_at=$29, updated_at=NOW()
      WHERE id=$1`,
     [
       a.id, a.patientName, a.age || null, a.gender || null, a.weight || null, a.chiefComplaint || '',
-      a.date, a.time, a.mode, a.status || 'upcoming', a.paymentStatus || 'unpaid', a.feeAmount || 0,
+      a.date, a.time, a.mode, a.status || 'pending_payment', a.paymentStatus || 'unpaid', a.feeAmount || 0,
       a.utrNumber || '', a.paymentScreenshotUrl || '', a.meetLink || '', !!a.hasReports,
-      JSON.stringify(a.labs || []), a.reportNote || '', a.checkedInStatus || 'not_arrived', a.checkedInAt || '',
+      JSON.stringify(a.labs || []), a.reportNote || '', a.checkedInStatus || 'not_arrived', a.checkedInAt || null,
+      a.patientUserId || null, a.doctorUserId || null, a.bookingRef || null, a.consentId || null,
+      a.patientRefundUpi || '', a.rejectionReason || '', a.delayMinutes || 0, a.delayNote || '',
+      a.meetReleasedAt || null,
     ]
   );
   await audit(actor, 'appointment.upsert', { id: a.id });
-  return a;
+  return getAppointment(a.id, actor?.role);
 }
 
 async function patchAppointment(id, patch, actor) {
+  const raw = await getAppointmentRaw(id);
+  if (!raw) return null;
+  const current = mapApptRow(raw, { viewerRole: 'doctor' }); // staff view for merge
+  // Re-read raw meet for staff merge
+  const merged = {
+    ...current,
+    meetLink: raw.meet_link || raw.meetLink || current.meetLink,
+    meetReleasedAt: patch.meetReleasedAt !== undefined ? patch.meetReleasedAt : (raw.meet_released_at || raw.meetReleasedAt),
+    ...patch,
+    id,
+  };
+  // Map camel → ensure fields
   if (usingMemory) {
     const i = mem.appointments.findIndex((x) => x.id === id);
-    if (i < 0) return null;
-    mem.appointments[i] = { ...mem.appointments[i], ...patch };
+    const row = toMemAppt(merged);
+    mem.appointments[i] = { ...mem.appointments[i], ...row };
     await audit(actor, 'appointment.patch', { id, keys: Object.keys(patch) });
-    return mem.appointments[i];
+    return mapApptRow(mem.appointments[i], { viewerRole: actor?.role });
   }
-  const existing = await query('SELECT * FROM appointments WHERE id=$1', [id]);
-  if (!existing.rows.length) return null;
-  const a = { ...mapApptRow(existing.rows[0]), ...patch, id };
-  await upsertAppointment(a, actor);
-  return a;
+  await upsertAppointment(merged, actor);
+  return getAppointment(id, actor?.role);
 }
 
 async function listBookingRequests() {
@@ -471,16 +1435,20 @@ async function upsertBookingRequest(r, actor) {
     await audit(actor, 'booking.upsert', { id: r.id });
     return r;
   }
-  await insertBookingPg(r);
   await query(
-    `UPDATE booking_requests SET
-      patient_name=$2, age=$3, gender=$4, phone=$5, mode=$6, preferred_date=$7, preferred_time=$8,
-      payment_note=$9, report_status=$10, reports_meta=$11, status=$12, updated_at=NOW()
-     WHERE id=$1`,
+    `INSERT INTO booking_requests (
+      id, patient_name, age, gender, phone, mode, preferred_date, preferred_time,
+      payment_note, report_status, reports_meta, status, data
+    ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb)
+    ON CONFLICT (id) DO UPDATE SET
+      patient_name=EXCLUDED.patient_name, age=EXCLUDED.age, gender=EXCLUDED.gender, phone=EXCLUDED.phone,
+      mode=EXCLUDED.mode, preferred_date=EXCLUDED.preferred_date, preferred_time=EXCLUDED.preferred_time,
+      payment_note=EXCLUDED.payment_note, report_status=EXCLUDED.report_status, reports_meta=EXCLUDED.reports_meta,
+      status=EXCLUDED.status, updated_at=NOW()`,
     [
       r.id, r.patientName, r.age || null, r.gender || null, r.phone || '', r.mode,
       r.preferredDate || null, r.preferredTime || null, r.paymentNote || '',
-      r.reportStatus || '', r.reportsMeta || '', r.status || 'incoming',
+      r.reportStatus || '', r.reportsMeta || '', r.status || 'incoming', JSON.stringify({}),
     ]
   );
   await audit(actor, 'booking.upsert', { id: r.id });
@@ -522,10 +1490,37 @@ module.exports = {
   initDb,
   useMemory,
   findUserByEmail,
+  findUserById,
+  findUserByUsername,
+  createUser,
+  listPendingDoctors,
+  publicUser,
+  publicDoctorCard,
+  listDoctors,
+  updateUser,
+  createConsent,
+  hasConsent,
+  listUserConsents,
+  savePushSubscription,
+  deletePushSubscription,
+  listPushSubscriptions,
+  linkCoordinator,
+  listDoctorCoordinators,
+  listCoordinatorDoctors,
+  doctorAllowsCoordinator,
+  buildUpiIntent,
   audit,
   getClinicState,
   putClinicState,
   listAppointments,
+  getAppointment,
+  getAppointmentRaw,
+  createBooking,
+  submitPayment,
+  decidePayment,
+  checkIn,
+  setDelay,
+  releaseMeet,
   upsertAppointment,
   patchAppointment,
   listBookingRequests,
@@ -533,4 +1528,5 @@ module.exports = {
   patchBookingRequest,
   savePrescription,
   uid,
+  bookingRef,
 };

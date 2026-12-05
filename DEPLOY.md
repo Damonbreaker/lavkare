@@ -35,31 +35,22 @@ gh repo create Damonbreaker/lavkare --public --source=. --remote=origin --push
 
 ---
 
-## C) Cloud SQL + Cloud Run
+## C) Cloud SQL + Cloud Run (foolproof)
+
+Pinned defaults: project `project-bfaf8ce5-6f14-4021-866`, region `asia-southeast1`.
 
 ```bash
-export PROJECT_ID=YOUR_GCP_PROJECT
-export REGION=asia-south1
-export SQL_PASS='STRONG_DB_PASSWORD'
-export JWT_SECRET='LONG_RANDOM_JWT_SECRET'
-export GEMINI_API_KEY='optional'
-export CORS_ORIGINS='https://lavkare.in,https://www.lavkare.in'
-
-gcloud config set project "$PROJECT_ID"
-chmod +x deploy-cloudrun.sh
-./deploy-cloudrun.sh
+chmod +x easy-deploy.sh deploy-cloudrun.sh
+./easy-deploy.sh
 ```
 
-Map API domain:
+What it does for you:
+1. Enables Run, SQL Admin, Cloud Build, Artifact Registry, Secret Manager APIs
+2. Generates `JWT_SECRET`, `SQL_PASS`, VAPID keys into `.deploy-secrets/lavkare.env` (gitignored)
+3. Creates Cloud SQL Postgres + deploys `lavkare-api` to Cloud Run
+4. Creates domain mapping for `api.lavkare.in` and prints DNS steps in plain English
 
-```bash
-gcloud run domain-mappings create \
-  --service=lavkare-api \
-  --domain=api.lavkare.in \
-  --region=asia-south1
-```
-
-Add the printed DNS records for `api` at your DNS provider (Cloudflare DNS recommended).
+Optional: `export GEMINI_API_KEY=...` before running for clinical AI.
 
 Smoke:
 
@@ -72,16 +63,13 @@ curl -X POST https://api.lavkare.in/api/auth/login \
 
 ---
 
-## D) One-liner Cloud Run (after image exists)
+## D) Manual / advanced
+
+Prefer `./easy-deploy.sh`. To re-deploy only the API after secrets exist:
 
 ```bash
-cd backend
-gcloud run deploy lavkare-api \
-  --source . \
-  --region asia-south1 \
-  --allow-unauthenticated \
-  --set-cloudsql-instances PROJECT:asia-south1:lavkare-pg \
-  --set-env-vars "JWT_SECRET=...,CORS_ORIGINS=https://lavkare.in,https://www.lavkare.in,DATABASE_URL=postgres://lavkare:PASS@/lavkare?host=/cloudsql/PROJECT:asia-south1:lavkare-pg,NODE_ENV=production"
+set -a; source .deploy-secrets/lavkare.env; set +a
+./deploy-cloudrun.sh
 ```
 
 ---

@@ -921,7 +921,7 @@ const canMessage = a => S.appts.some(x => x.patient===a.patient && x.doc===a.doc
 function fLogin(){
   const f = S.f; const hero = `<div style="display:flex; flex-direction:column; align-items:center; text-align:center; gap:8px; margin:26px 0 20px">
     <span class="logo" style="width:64px; height:64px; border-radius:20px">${LOGO.replace('width="24" height="24"','width="40" height="40"')}</span>
-    <span style="font-size:13px; font-weight:700; letter-spacing:.08em; color:var(--label3)">LUVKARE · FRONT DESK</span></div>`;
+    <span style="font-size:13px; font-weight:700; letter-spacing:.08em; color:var(--label3)">LAVKARE · FRONT DESK</span></div>`;
   if (f.auth==='phone') return `${hero}
     <h1 class="lt" style="font-size:28px; margin:0 4px 6px">Sign in</h1>
     <p class="small muted" style="margin:0 4px 16px; line-height:1.5">For clinic staff who manage a doctor’s queue.</p>

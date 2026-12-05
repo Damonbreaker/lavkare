@@ -2,14 +2,14 @@
 
 const express = require('express');
 const db = require('../db');
-const { authRequired, requireRoles } = require('../middleware/auth');
+const { authRequired, requireRoles, requireApprovedDoctor } = require('../middleware/auth');
 
 const router = express.Router();
 router.use(authRequired);
 
 router.get('/state', requireRoles('doctor', 'coordinator', 'patient'), async (req, res) => {
   try {
-    const state = await db.getClinicState();
+    const state = await db.getClinicState(req.user.role);
     res.json(state);
   } catch (err) {
     console.error(err);
@@ -24,36 +24,6 @@ router.put('/state', requireRoles('doctor', 'coordinator'), async (req, res) => 
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Failed to save clinic state' });
-  }
-});
-
-router.get('/appointments', requireRoles('doctor', 'coordinator', 'patient'), async (req, res) => {
-  try {
-    res.json({ appointments: await db.listAppointments() });
-  } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: 'Failed to list appointments' });
-  }
-});
-
-router.post('/appointments', requireRoles('doctor', 'coordinator'), async (req, res) => {
-  try {
-    const a = await db.upsertAppointment(req.body || {}, req.user);
-    res.status(201).json(a);
-  } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: 'Failed to create appointment' });
-  }
-});
-
-router.patch('/appointments/:id', requireRoles('doctor', 'coordinator'), async (req, res) => {
-  try {
-    const a = await db.patchAppointment(req.params.id, req.body || {}, req.user);
-    if (!a) return res.status(404).json({ error: 'Not found' });
-    res.json(a);
-  } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: 'Failed to patch appointment' });
   }
 });
 
@@ -87,7 +57,7 @@ router.patch('/booking-requests/:id', requireRoles('coordinator'), async (req, r
   }
 });
 
-router.post('/prescriptions', requireRoles('doctor'), async (req, res) => {
+router.post('/prescriptions', requireRoles('doctor'), requireApprovedDoctor, async (req, res) => {
   try {
     const rx = await db.savePrescription(req.body || {}, req.user);
     res.status(201).json(rx);

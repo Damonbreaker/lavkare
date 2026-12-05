@@ -1,6 +1,6 @@
 /**
- * LavKare API client — Cloudflare Pages frontend → Cloud Run API
- * Set window.API_BASE_URL (or window.LK_API_BASE) to override.
+ * LavKare API client — Cloudflare Pages → Cloud Run (Postgres)
+ * Auth session stays in localStorage; clinical/booking state lives on the API.
  */
 (function (root) {
   const TOKEN_KEY = 'lavkare-auth-token';
@@ -42,7 +42,6 @@
       const token = this.getToken();
       if (token) headers.Authorization = 'Bearer ' + token;
       const p = path.startsWith('/') ? path : '/' + path;
-      // Prefer /api/* canonical paths
       const normalized = p.startsWith('/v1/') ? '/api/' + p.slice(4) : p;
       const res = await fetch(this.baseUrl + normalized, {
         method: opts.method || 'GET',
@@ -64,25 +63,99 @@
         return data;
       });
     },
+    register(body) {
+      return this.request('/api/auth/register', { method: 'POST', body }).then((data) => {
+        this.setSession(data.token, data.user);
+        return data;
+      });
+    },
+    logout() {
+      this.clearSession();
+    },
     me() { return this.request('/api/auth/me'); },
+    updateMe(patch) { return this.request('/api/auth/me', { method: 'PATCH', body: patch }); },
+    recordConsent(body) { return this.request('/api/auth/consent', { method: 'POST', body }); },
+
+    listDoctors(all) {
+      return this.request('/api/doctors' + (all ? '?all=1' : ''));
+    },
+    listPendingDoctors() { return this.request('/api/doctors/pending'); },
+    getDoctor(id) { return this.request('/api/doctors/' + encodeURIComponent(id)); },
+    linkCoordinator(username) {
+      return this.request('/api/doctors/me/coordinators', { method: 'POST', body: { username } });
+    },
+    listMyCoordinators() { return this.request('/api/doctors/me/coordinators'); },
+    setSelfCoordinator(enabled) {
+      return this.request('/api/doctors/me/self-coordinator', { method: 'POST', body: { enabled: !!enabled } });
+    },
+    listLinkedDoctors() { return this.request('/api/doctors/linked/mine'); },
+    verifyDoctor(id, status) {
+      return this.request('/api/doctors/' + encodeURIComponent(id) + '/verify', {
+        method: 'PATCH', body: { status },
+      });
+    },
+
     getClinicState() { return this.request('/api/clinic/state'); },
     putClinicState(payload) { return this.request('/api/clinic/state', { method: 'PUT', body: payload }); },
-    listAppointments() { return this.request('/api/appointments'); },
+
+    listAppointments(qs) {
+      const q = qs && qs.doctorId ? ('?doctorId=' + encodeURIComponent(qs.doctorId)) : '';
+      return this.request('/api/appointments' + q);
+    },
+    getAppointment(id) { return this.request('/api/appointments/' + encodeURIComponent(id)); },
+    bookAppointment(body) {
+      return this.request('/api/appointments/book', { method: 'POST', body });
+    },
+    submitPayment(id, body) {
+      return this.request('/api/appointments/' + encodeURIComponent(id) + '/payment', { method: 'POST', body });
+    },
+    getUpi(id) {
+      return this.request('/api/appointments/' + encodeURIComponent(id) + '/upi');
+    },
+    paymentDecision(id, decision, extra) {
+      return this.request('/api/appointments/' + encodeURIComponent(id) + '/payment-decision', {
+        method: 'POST', body: Object.assign({ decision }, extra || {}),
+      });
+    },
+    checkIn(id) {
+      return this.request('/api/appointments/' + encodeURIComponent(id) + '/check-in', { method: 'POST', body: {} });
+    },
+    setDelay(id, minutes, note) {
+      return this.request('/api/appointments/' + encodeURIComponent(id) + '/delay', {
+        method: 'POST', body: { minutes, note },
+      });
+    },
+    releaseMeet(id, meetLink) {
+      return this.request('/api/appointments/' + encodeURIComponent(id) + '/release-meet', {
+        method: 'POST', body: meetLink ? { meetLink } : {},
+      });
+    },
     upsertAppointment(a) { return this.request('/api/appointments', { method: 'POST', body: a }); },
-    patchAppointment(id, patch) { return this.request('/api/appointments/' + encodeURIComponent(id), { method: 'PATCH', body: patch }); },
-    listBookingRequests() { return this.request('/api/booking-requests'); },
-    upsertBookingRequest(r) { return this.request('/api/booking-requests', { method: 'POST', body: r }); },
-    patchBookingRequest(id, patch) { return this.request('/api/booking-requests/' + encodeURIComponent(id), { method: 'PATCH', body: patch }); },
-    savePrescription(rx) { return this.request('/api/prescriptions', { method: 'POST', body: rx }); },
+    patchAppointment(id, patch) {
+      return this.request('/api/appointments/' + encodeURIComponent(id), { method: 'PATCH', body: patch });
+    },
+
+    listBookingRequests() { return this.request('/api/clinic/booking-requests'); },
+    upsertBookingRequest(r) { return this.request('/api/clinic/booking-requests', { method: 'POST', body: r }); },
+    patchBookingRequest(id, patch) {
+      return this.request('/api/clinic/booking-requests/' + encodeURIComponent(id), { method: 'PATCH', body: patch });
+    },
+    savePrescription(rx) { return this.request('/api/clinic/prescriptions', { method: 'POST', body: rx }); },
     clinicalAi(body) { return this.request('/api/clinical-ai', { method: 'POST', body }); },
+    getVapidPublicKey() { return this.request('/api/push/vapid-public-key'); },
+    pushSubscribe(subscription) {
+      return this.request('/api/push/subscribe', {
+        method: 'POST',
+        body: { subscription: subscription.toJSON ? subscription.toJSON() : subscription },
+      });
+    },
   };
 
-  api.requireRole = function requireRole(roles, opts) {
+  api.requireRole = function requireRole(roles) {
     const allow = Array.isArray(roles) ? roles : [roles];
     const user = this.getUser();
     const token = this.getToken();
-    const bypass = !!(opts && opts.allowOfflineDemo) && (root.location.hostname === '127.0.0.1' || root.location.hostname === 'localhost');
-    if ((!token || !user || !allow.includes(user.role)) && !bypass) {
+    if (!token || !user || !allow.includes(user.role)) {
       const next = encodeURIComponent((root.location.pathname || '/') + (root.location.search || ''));
       root.location.replace('/login/?next=' + next + '&role=' + encodeURIComponent(allow[0] || ''));
       return false;
@@ -90,9 +163,44 @@
     return true;
   };
 
+  function urlBase64ToUint8Array(base64String) {
+    const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+    const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+    const raw = atob(base64);
+    const out = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+    return out;
+  }
+
   api.registerServiceWorker = function registerServiceWorker() {
-    if (!('serviceWorker' in navigator)) return;
-    navigator.serviceWorker.register('/sw.js').catch(() => undefined);
+    if (!('serviceWorker' in navigator)) return Promise.resolve(null);
+    return navigator.serviceWorker.register('/sw.js').catch(() => null);
+  };
+
+  /** Request notification permission + subscribe with VAPID (best-effort). */
+  api.enablePush = async function enablePush() {
+    try {
+      if (!('Notification' in root) || !('serviceWorker' in navigator) || !('PushManager' in root)) {
+        return { ok: false, reason: 'unsupported' };
+      }
+      await this.registerServiceWorker();
+      const perm = await Notification.requestPermission();
+      if (perm !== 'granted') return { ok: false, reason: 'denied' };
+      const { publicKey, enabled } = await this.getVapidPublicKey();
+      if (!enabled || !publicKey) return { ok: false, reason: 'server_disabled' };
+      const reg = await navigator.serviceWorker.ready;
+      let sub = await reg.pushManager.getSubscription();
+      if (!sub) {
+        sub = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(publicKey),
+        });
+      }
+      await this.pushSubscribe(sub);
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, reason: err.message || 'failed' };
+    }
   };
 
   root.LavKareAPI = api;

@@ -1,9 +1,11 @@
 /**
- * LavKare Doctor Phase 1 — mobile-first clinical consultation workspace.
- * Persists profile, inventories, appointments & prescriptions in localStorage.
+ * LavKare Doctor — clinical workspace on live Cloud Run / Postgres.
+ * Inventories may cache locally; appointments & payments are API-authoritative.
  */
 (function () {
   'use strict';
+
+  if (window.LavKareAPI && !LavKareAPI.requireRole('doctor')) return;
 
   const STORE_KEY = 'lavkare-doctor-phase1';
   const SHARED_KEY = 'lavkare-shared-clinic';
@@ -273,6 +275,13 @@
         upiId: 'drmehra@okaxis',
         upiQrDataUrl: '',
         slotCapacity: 15,
+        isSelfCoordinator: true,
+        coordinatorUsername: '',
+        qualification: 'MBBS, MD (Medicine)',
+        registrationCouncil: 'Delhi Medical Council',
+        defaultMeetUrl: 'https://meet.google.com/lav-kare-demo',
+        verificationStatus: 'approved',
+        username: 'dr.ananya',
         photoDataUrl: '',
         letterhead: {
           logoDataUrl: '/assets/lavkare-logo.svg',
@@ -285,14 +294,19 @@
       },
       medicines: DEFAULT_MEDS,
       tests: DEFAULT_TESTS,
-      appointments: seedAppointments(),
+      appointments: [],
       prescriptions: [],
+      linkedCoordinators: [],
       ui: {
         tab: 'home',
         profileSub: 'identity',
         meetCollapsed: false,
         consult: null,
         completedView: null,
+        rejectModal: null,
+        needsDoctorDeclaration: false,
+        docDeclChecked: false,
+        aiPanel: '',
       },
       draft: {
         medQuery: '',
@@ -383,25 +397,73 @@
   async function hydrateFromApi() {
     if (!window.LavKareAPI || !LavKareAPI.isLoggedIn()) return;
     try {
-      const state = await LavKareAPI.getClinicState();
-      if (!state) return;
-      if (state.doctorName) S.profile.name = state.doctorName;
-      if (state.doctorId) S.profile.doctorId = state.doctorId;
-      if (state.doctorStatus) S.profile.doctorStatus = state.doctorStatus;
-      if (state.slotCapacity) S.profile.slotCapacity = state.slotCapacity;
-      if (state.consultationFees) {
-        S.profile.onlineFee = state.consultationFees.online || S.profile.onlineFee;
-        S.profile.inClinicFee = state.consultationFees.inClinic || S.profile.inClinicFee;
+      const me = await LavKareAPI.me();
+      const u = me.user || {};
+      S.profile.name = u.name || S.profile.name;
+      S.profile.doctorId = u.id || S.profile.doctorId;
+      S.profile.username = u.username || S.profile.username;
+      S.profile.specialization = u.specialization || S.profile.specialization;
+      S.profile.qualification = u.qualification || S.profile.qualification;
+      S.profile.regNo = u.registrationNumber || S.profile.regNo;
+      S.profile.registrationCouncil = u.registrationCouncil || S.profile.registrationCouncil;
+      S.profile.mobile = u.phone || S.profile.mobile;
+      S.profile.onlineFee = u.onlineFee != null ? u.onlineFee : S.profile.onlineFee;
+      S.profile.inClinicFee = u.inClinicFee != null ? u.inClinicFee : S.profile.inClinicFee;
+      S.profile.upiId = u.upiId || S.profile.upiId;
+      S.profile.upiQrDataUrl = u.upiQrUrl || S.profile.upiQrDataUrl;
+      S.profile.defaultMeetUrl = u.defaultMeetUrl || S.profile.defaultMeetUrl;
+      S.profile.isSelfCoordinator = u.isSelfCoordinator !== false;
+      S.profile.verificationStatus = u.verificationStatus || S.profile.verificationStatus;
+      S.linkedCoordinators = me.coordinators || [];
+      S.ui.needsDoctorDeclaration = !!me.needsDoctorDeclaration;
+
+      const ap = await LavKareAPI.listAppointments();
+      if (ap && Array.isArray(ap.appointments)) S.appointments = ap.appointments;
+
+      const state = await LavKareAPI.getClinicState().catch(() => null);
+      if (state) {
+        if (state.doctorStatus) S.profile.doctorStatus = state.doctorStatus;
+        if (state.slotCapacity) S.profile.slotCapacity = state.slotCapacity;
+        try { localStorage.setItem(SHARED_KEY, JSON.stringify(state)); } catch (_) {}
       }
-      if (state.upi) {
-        S.profile.upiId = state.upi.id || S.profile.upiId;
-        S.profile.upiQrDataUrl = state.upi.qrCodeDataUrl || S.profile.upiQrDataUrl;
+    } catch (err) {
+      console.warn('hydrateFromApi', err);
+      if (err.status === 401) {
+        LavKareAPI.clearSession();
+        location.replace('/login/?role=doctor');
       }
-      if (Array.isArray(state.appointments) && state.appointments.length) {
-        S.appointments = state.appointments;
-      }
-      try { localStorage.setItem(SHARED_KEY, JSON.stringify(state)); } catch (_) {}
-    } catch (_) {}
+    }
+  }
+
+  async function persistDoctorProfile() {
+    if (!window.LavKareAPI || !LavKareAPI.isLoggedIn()) return;
+    try {
+      await LavKareAPI.updateMe({
+        name: S.profile.name,
+        phone: S.profile.mobile,
+        specialization: S.profile.specialization,
+        qualification: S.profile.qualification,
+        registrationNumber: S.profile.regNo,
+        registrationCouncil: S.profile.registrationCouncil,
+        upiId: S.profile.upiId,
+        upiQrUrl: S.profile.upiQrDataUrl,
+        onlineFee: toNum(S.profile.onlineFee, 500),
+        inClinicFee: toNum(S.profile.inClinicFee, 400),
+        defaultMeetUrl: S.profile.defaultMeetUrl,
+        isSelfCoordinator: !!S.profile.isSelfCoordinator,
+        username: S.profile.username,
+      });
+      await LavKareAPI.putClinicState({
+        doctorName: S.profile.name,
+        doctorId: S.profile.doctorId,
+        doctorStatus: S.profile.doctorStatus || 'available',
+        slotCapacity: toNum(S.profile.slotCapacity, 15),
+        consultationFees: { online: toNum(S.profile.onlineFee, 500), inClinic: toNum(S.profile.inClinicFee, 400) },
+        upi: { id: S.profile.upiId || '', qrCodeDataUrl: S.profile.upiQrDataUrl || '' },
+      });
+    } catch (err) {
+      toast(err.message || 'Cloud save failed');
+    }
   }
   function updateDoctorStatus(status, meta) {
     S.profile.doctorStatus = status;
@@ -411,11 +473,38 @@
   function paymentBadgeHTML(a, compact) {
     const amt = Number(a.feeAmount || 0);
     if (a.paymentStatus === 'verified') return `<span class="dk-badge ok">Paid · ₹${amt}</span>`;
-    if (a.paymentStatus === 'pending_verification') {
+    if (a.paymentStatus === 'verified_refund_due') return `<span class="dk-badge warn">Refund due · ₹${amt}</span>`;
+    if (a.paymentStatus === 'under_verification' || a.paymentStatus === 'pending_verification') {
       const proof = a.paymentScreenshotUrl ? `<button class="dk-btn sm secondary" data-act="view-proof" data-id="${esc(a.id)}">View Proof</button>` : '';
-      return `<div class="dk-pay-inline"><span class="dk-badge warn">Verify Fee: ₹${amt} · UTR ${esc(a.utrNumber || 'NA')}</span>${compact ? '' : proof}</div>`;
+      return `<div class="dk-pay-inline"><span class="dk-badge warn">Under verification · ₹${amt} · UTR ${esc(a.utrNumber || 'NA')}</span>${compact ? '' : proof}</div>`;
     }
+    if (a.paymentStatus === 'rejected_unpaid') return `<span class="dk-badge bad">Payment not received · ₹${amt}</span>`;
     return `<span class="dk-badge bad">Unpaid · ₹${amt}</span>`;
+  }
+
+  function paymentDecisionHTML(a) {
+    if (a.paymentStatus !== 'under_verification' && a.paymentStatus !== 'pending_verification' && a.status !== 'under_verification') {
+      return '';
+    }
+    return `<div class="dk-row" style="flex-wrap:wrap;gap:8px;margin-top:8px">
+      <button class="dk-btn sm" data-act="pay-accept" data-id="${esc(a.id)}">Accept Appointment</button>
+      <button class="dk-btn sm secondary" data-act="pay-reject-refund" data-id="${esc(a.id)}">Payment Received – Reject</button>
+      <button class="dk-btn sm secondary" data-act="pay-reject-unpaid" data-id="${esc(a.id)}">Reject: Payment Not Received</button>
+    </div>`;
+  }
+
+  function deskControlsHTML(a) {
+    if (!S.profile.isSelfCoordinator) return '';
+    const checked = a.status === 'checked_in' || a.checkedInStatus === 'waiting_room';
+    const meetBtn = a.paymentStatus === 'verified' && !a.meetReleasedAt
+      ? `<button class="dk-btn sm" data-act="release-meet" data-id="${esc(a.id)}">Share Meet Link</button>`
+      : (a.meetReleasedAt ? `<span class="dk-badge ok">Meet shared</span>` : '');
+    return `<div class="dk-row" style="flex-wrap:wrap;gap:8px;margin-top:8px">
+      ${checked ? `<span class="dk-badge ok">Checked in${a.checkedInAt ? ' · ' + esc(String(a.checkedInAt).slice(11, 16) || a.checkedInAt) : ''}</span>` : ''}
+      <button class="dk-btn sm secondary" data-act="delay" data-id="${esc(a.id)}" data-m="10">+10m delay</button>
+      <button class="dk-btn sm secondary" data-act="delay" data-id="${esc(a.id)}" data-m="20">+20m</button>
+      ${meetBtn}
+    </div>`;
   }
 
   /* —— Icons (inline SVG) —— */
@@ -455,10 +544,14 @@
     return `In ${h}h ${m % 60}m`;
   }
 
+  function isActiveStatus(s) {
+    return ['upcoming', 'confirmed', 'checked_in', 'in_consult', 'under_verification', 'pending_payment'].includes(s);
+  }
+
   function nextUpcoming() {
     const t = todayISO();
     return S.appointments
-      .filter((a) => a.status === 'upcoming' && a.date >= t)
+      .filter((a) => isActiveStatus(a.status) && a.date >= t)
       .sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time))[0] || null;
   }
 
@@ -466,7 +559,7 @@
     const t = todayISO();
     const today = S.appointments.filter((a) => a.date === t);
     return {
-      upcoming: today.filter((a) => a.status === 'upcoming').length,
+      upcoming: today.filter((a) => isActiveStatus(a.status)).length,
       completed: today.filter((a) => a.status === 'completed').length,
       next: nextUpcoming(),
     };
@@ -474,16 +567,45 @@
 
   /* —— Compliance footer —— */
   function complianceHTML() {
-    return `<footer class="dk-compliance">
-      <div><strong>Operated by: JATIN PRATAP SINGH · LAVKARE</strong></div>
-      <div><a href="mailto:jatinpratapsingh123@gmail.com">jatinpratapsingh123@gmail.com</a> · <a href="tel:+917905104118">+91 7905104118</a></div>
-      <div>Ghaziabad, Uttar Pradesh, India</div>
-      <div style="margin-top:6px">
-        <a href="/privacy.html">Privacy Policy</a> ·
-        <a href="/terms.html">Terms of Use</a> ·
-        <a href="/disclaimer.html">Medical Disclaimer</a>
+    if (window.LavKareLegal) return LavKareLegal.footerHTML('dk-compliance');
+    return `<footer class="dk-compliance">LavKare · Udyam UDYAM-UP-29-0271619 · <a href="/contact.html">Grievance</a></footer>`;
+  }
+
+  function declarationModalHTML() {
+    if (!S.ui.needsDoctorDeclaration) return '';
+    return `<div class="dk-modal-backdrop" style="position:fixed;inset:0;background:rgba(15,23,42,.55);z-index:80;display:flex;align-items:flex-end;justify-content:center;padding:16px">
+      <div class="dk-card" style="max-width:520px;width:100%;max-height:90vh;overflow:auto">
+        <p class="dk-eyebrow">Mandatory clickwrap</p>
+        <h2 class="dk-h2" style="margin:0 0 8px">Doctor Declaration &amp; Indemnity</h2>
+        <p class="dk-fine">You must accept before using clinical / prescription features. Unchecked by default. Records IP, device, timestamp, and policy version ${esc((window.LavKareLegal && LavKareLegal.ENTITY.policyVersion) || '2026-04-01')}.</p>
+        <ul class="dk-fine" style="padding-left:18px;line-height:1.45">
+          <li>My NMC/State registration details are true (NMC Act 2019; false registration may attract BNS 2023 liability).</li>
+          <li>I will follow Telemedicine Practice Guidelines (2020) and will not prescribe Schedule X / narcotics via teleconsult.</li>
+          <li>Clinical liability is mine; LavKare is an IT Act s.79 intermediary for the software.</li>
+        </ul>
+        <p class="dk-fine">Full text: <a href="/terms.html" target="_blank">Terms — Doctor Declaration</a></p>
+        <label class="dk-fine" style="display:flex;gap:10px;align-items:flex-start;margin:12px 0">
+          <input type="checkbox" id="dkDocDecl" style="width:20px;height:20px;margin-top:2px" ${S.ui.docDeclChecked ? 'checked' : ''}>
+          <span>I have read and agree to the Doctor Declaration &amp; Indemnity and LavKare Terms (policy ${esc((window.LavKareLegal && LavKareLegal.ENTITY.policyVersion) || '2026-04-01')}).</span>
+        </label>
+        <button class="dk-btn" data-act="accept-doc-decl" ${S.ui.docDeclChecked ? '' : 'disabled'}>Accept &amp; continue</button>
       </div>
-    </footer>`;
+    </div>`;
+  }
+
+  function waForPatient(a, kind) {
+    if (!window.LavKareLegal) return '';
+    const phone = a.patientPhone || a.phone || '';
+    if (!phone) return '';
+    let text = '';
+    if (kind === 'confirm') {
+      text = `LavKare: Your appointment ${a.bookingRef || ''} with ${S.profile.name} is CONFIRMED for ${a.date} ${fmtTime(a.time)}. Please open the patient app for check-in.`;
+    } else if (kind === 'meet') {
+      text = `LavKare: Your Google Meet link for ${fmtTime(a.time)} (${a.bookingRef || ''}) is ready in the LavKare patient app.`;
+    } else if (kind === 'checkin') {
+      text = `LavKare reminder: Please Check In in the app (opens 15 min before ${fmtTime(a.time)}). Ref ${a.bookingRef || ''}.`;
+    }
+    return LavKareLegal.waButton(phone, text, 'WhatsApp', 'dk-btn sm secondary');
   }
 
   /* —— Views —— */
@@ -493,6 +615,11 @@
     return `
       <p class="dk-eyebrow">Today's clinic</p>
       <h1 class="dk-h1">Consultation Queue</h1>
+      ${S.profile.verificationStatus && S.profile.verificationStatus !== 'approved' ? `
+      <div class="dk-card" style="border-color:rgba(180,83,9,.35);background:rgba(180,83,9,.08)">
+        <strong>Registration ${esc(S.profile.verificationStatus)}</strong>
+        <p class="dk-fine" style="margin:6px 0 0">A coordinator must approve your NMC/State registration before prescriptions and clinical AI unlock. You can still set UPI fees and profile details.</p>
+      </div>` : ''}
       <div class="dk-strip" style="margin-top:14px">
         <div class="dk-stat"><b>${st.upcoming}</b><span>Upcoming</span></div>
         <div class="dk-stat"><b>${st.completed}</b><span>Completed</span></div>
@@ -515,10 +642,21 @@
         </div>
         <div class="dk-row" style="flex-wrap:wrap;align-items:center;justify-content:space-between">
           ${paymentBadgeHTML(next, false)}
-          ${next.paymentStatus === 'pending_verification' ? `<button class="dk-btn sm secondary" data-act="confirm-paid" data-id="${esc(next.id)}">Confirm Paid</button>` : ''}
         </div>
+        ${paymentDecisionHTML(next)}
+        ${deskControlsHTML(next)}
         <button class="dk-btn" data-act="start-consult" data-id="${esc(next.id)}">${ic('video', 18)} Join &amp; Start Consultation</button>
       </div>` : `<div class="dk-card"><p class="dk-muted" style="margin:0">No upcoming consultations. Enjoy the break.</p></div>`}
+      ${S.appointments.some((a) => a.paymentStatus === 'under_verification' || a.status === 'under_verification') ? `
+      <h2 class="dk-h2" style="margin-top:22px">Under verification</h2>
+      <div class="dk-list">${S.appointments.filter((a) => a.paymentStatus === 'under_verification' || a.status === 'under_verification').map((a) => `
+        <div class="dk-appt">
+          <div class="dk-between"><strong>${esc(a.patientName)}</strong>${paymentBadgeHTML(a, true)}</div>
+          <div class="dk-fine">${esc(a.date)} · ${esc(fmtTime(a.time))} · UTR ${esc(a.utrNumber || '—')} · Ref ${esc(a.bookingRef || '')}</div>
+          ${a.paymentScreenshotUrl ? `<button class="dk-btn sm secondary" data-act="view-proof" data-id="${esc(a.id)}">View screenshot</button>` : '<span class="dk-fine">No screenshot (optional)</span>'}
+          ${paymentDecisionHTML(a)}
+          <div class="dk-row" style="flex-wrap:wrap;gap:8px;margin-top:8px">${waForPatient(a, 'confirm')}</div>
+        </div>`).join('')}</div>` : ''}
       <h2 class="dk-h2" style="margin-top:22px">Today's list</h2>
       <div class="dk-list">${renderApptList(S.appointments.filter((a) => a.date === todayISO()).sort((a, b) => a.time.localeCompare(b.time)))}</div>
       ${complianceHTML()}`;
@@ -538,7 +676,11 @@
         ${a.hasReports ? `<span class="dk-badge">${ic('file', 12)} Reports</span>` : ''}
         <div class="dk-row dk-pay-row">
           ${paymentBadgeHTML(a, false)}
-          ${a.paymentStatus === 'pending_verification' ? `<button class="dk-btn sm secondary" data-act="confirm-paid" data-id="${esc(a.id)}">Confirm Paid</button>` : ''}
+        </div>
+        ${paymentDecisionHTML(a)}
+        ${deskControlsHTML(a)}
+        <div class="dk-row" style="flex-wrap:wrap;gap:8px;margin-top:8px">
+          ${waForPatient(a, a.meetReleasedAt ? 'meet' : 'checkin')}
         </div>
         <button class="dk-btn sm secondary" data-act="open-consult" data-id="${esc(a.id)}">Open Consultation</button>
       </div>`)
@@ -579,15 +721,32 @@
           <div class="dk-field"><label>In-Clinic Fee (₹)</label><input type="number" min="0" data-field="profile.inClinicFee" value="${esc(p.inClinicFee)}"></div>
           <div class="dk-field"><label>UPI ID</label><input data-field="profile.upiId" value="${esc(p.upiId || '')}" placeholder="drsharma@okaxis"></div>
           <div class="dk-field"><label>Daily Slot Capacity</label><input type="number" min="1" data-field="profile.slotCapacity" value="${esc(p.slotCapacity || 15)}"></div>
+          <div class="dk-field" style="grid-column:1/-1"><label>Default Google Meet URL</label><input data-field="profile.defaultMeetUrl" value="${esc(p.defaultMeetUrl || '')}" placeholder="https://meet.google.com/..."></div>
         </div>
         <div class="dk-row" style="flex-wrap:wrap;align-items:flex-start">
           <label class="dk-btn sm secondary">Upload UPI QR<input type="file" accept="image/*" data-act="upload-upi-qr" hidden></label>
           ${p.upiQrDataUrl ? `<img class="dk-upi-preview" src="${esc(p.upiQrDataUrl)}" alt="UPI QR Preview">` : `<div class="dk-fine">No QR uploaded</div>`}
         </div>
         <div class="dk-row" style="justify-content:space-between;align-items:center">
-          <span class="dk-badge">${ic('rupee', 14)} Coordinator sees fee + slot ceiling</span>
+          <span class="dk-badge">${ic('rupee', 14)} Verification: ${esc(p.verificationStatus || 'pending')}</span>
           <button class="dk-btn sm secondary" data-act="save-profile">Save Payment Settings</button>
         </div>
+      </div>
+      <div class="dk-card dk-stack">
+        <h2 class="dk-h2" style="margin:0">Coordinator</h2>
+        <p class="dk-fine" style="margin:0">Self-coordinator keeps check-in, delay, and Meet-release on your dashboard. Or link a coordinator by @username.</p>
+        <div class="dk-row" style="gap:16px;flex-wrap:wrap">
+          <label class="dk-fine"><input type="radio" name="coordMode" data-act="coord-self" ${p.isSelfCoordinator ? 'checked' : ''}> I am my own coordinator</label>
+          <label class="dk-fine"><input type="radio" name="coordMode" data-act="coord-assign" ${!p.isSelfCoordinator ? 'checked' : ''}> Assign a coordinator</label>
+        </div>
+        ${!p.isSelfCoordinator ? `
+        <div class="dk-field"><label>Coordinator @username</label>
+          <div class="dk-row">
+            <input id="dkCoordUser" placeholder="riya.co" value="${esc(p.coordinatorUsername || '')}" style="flex:1">
+            <button class="dk-btn sm" data-act="link-coord">Link &amp; approve</button>
+          </div>
+        </div>` : `<span class="dk-badge ok">Self-coordinator desk active on Home</span>`}
+        ${(S.linkedCoordinators || []).map((l) => `<div class="dk-fine">Linked: @${esc(l.coordinator?.username || '')} · ${esc(l.coordinator?.name || '')}</div>`).join('')}
       </div>
       <div class="dk-subtabs" style="margin-top:14px">
         <button data-act="profile-sub" data-v="identity" aria-pressed="${sub === 'identity'}">Identity</button>
@@ -616,6 +775,9 @@
           <div class="dk-field"><label>Doctor Name</label><input data-field="profile.name" value="${esc(p.name)}"></div>
           <div class="dk-field"><label>Specialization</label><input data-field="profile.specialization" value="${esc(p.specialization)}"></div>
           <div class="dk-field"><label>Registration No.</label><input data-field="profile.regNo" value="${esc(p.regNo)}"></div>
+          <div class="dk-field"><label>Registration Council</label><input data-field="profile.registrationCouncil" value="${esc(p.registrationCouncil || '')}"></div>
+          <div class="dk-field"><label>Qualification</label><input data-field="profile.qualification" value="${esc(p.qualification || '')}"></div>
+          <div class="dk-field"><label>Username</label><input data-field="profile.username" value="${esc(p.username || '')}"></div>
           <div class="dk-field"><label>Mobile Number</label><input data-field="profile.mobile" value="${esc(p.mobile)}"></div>
           <div class="dk-field"><label>Clinic Name</label><input data-field="profile.clinicName" value="${esc(p.clinicName)}"></div>
           <div class="dk-field" style="grid-column:1/-1"><label>Clinic Address</label><input data-field="profile.clinicAddress" value="${esc(p.clinicAddress)}"></div>
@@ -772,9 +934,7 @@
         <div class="dk-consult-top">
           <button class="dk-iconbtn" data-act="exit-consult" aria-label="Back">${ic('back', 18)}</button>
           <h1>${esc(a.patientName)} · ${esc(c.consultationId)}</h1>
-          ${a.paymentStatus === 'pending_verification'
-            ? `<span class="dk-badge warn">Verify Fee: ₹${esc(a.feeAmount || 0)} · UTR ${esc(a.utrNumber || 'NA')}</span>${a.paymentScreenshotUrl ? `<button class="dk-btn sm secondary" data-act="view-proof" data-id="${esc(a.id)}">View Proof</button>` : ''}<button class="dk-btn sm secondary" data-act="confirm-paid" data-id="${esc(a.id)}">Confirm Paid</button>`
-            : paymentBadgeHTML(a, false)}
+          ${paymentBadgeHTML(a, false)}
           <button class="dk-iconbtn" data-act="toggle-meet" aria-label="Toggle video">${collapsed ? ic('expand', 18) : ic('collapse', 18)}</button>
         </div>
         <div class="dk-split">
@@ -954,8 +1114,18 @@
           <div class="dk-chips">${ADVICE_TAGS.map((tag) => `
             <button type="button" class="dk-chip ${d.adviceTags.includes(tag) ? 'on' : ''}" data-act="toggle-advice" data-v="${esc(tag)}">${esc(tag)}</button>`).join('')}</div>
           <textarea data-draft="adviceText" placeholder="Shorthand notes…">${esc(d.adviceText)}</textarea>
-          <button class="dk-btn sm secondary" style="width:auto;margin-top:8px" data-act="ai-polish">Polish with AI</button>
+          <button class="dk-btn sm secondary" style="width:auto;margin-top:8px" data-act="ai-polish">Polish with AI (SOAP advice)</button>
         </div>
+      </div>
+
+      <h2 class="dk-h2">Clinical AI</h2>
+      <div class="dk-card dk-stack">
+        <p class="dk-fine" style="margin:0">Calm helpers for triage notes, SOAP structuring, and telemedicine Rx safety (Schedule X / narcotics).</p>
+        <div class="dk-row" style="flex-wrap:wrap;gap:8px">
+          <button class="dk-btn sm secondary" data-act="ai-soap">SOAP from shorthand</button>
+          <button class="dk-btn sm secondary" data-act="ai-rx-safety">Rx safety check</button>
+        </div>
+        ${S.ui.aiPanel ? `<div class="dk-fine" style="white-space:pre-wrap;background:#f5f7f8;border-radius:10px;padding:10px">${esc(S.ui.aiPanel)}</div>` : ''}
       </div>
 
       <h2 class="dk-h2">Disposition</h2>
@@ -1063,6 +1233,7 @@
         ${!showCompleted ? `<nav class="dk-bottom" aria-label="Doctor tabs">${navButtons('bottom')}</nav>` : ''}
         `}
       </div>
+      ${declarationModalHTML()}
       <div class="dk-toast" id="dkToast" role="status"></div>`;
 
     document.body.classList.toggle('dk-consult-active', inConsult);
@@ -1125,6 +1296,10 @@
       },
     });
     save();
+    if (window.LavKareAPI && LavKareAPI.isLoggedIn()) {
+      LavKareAPI.savePrescription(rx).catch(() => undefined);
+      LavKareAPI.patchAppointment(a.id, { status: 'completed' }).catch(() => undefined);
+    }
     render();
     toast('Prescription saved · Appointment completed');
   }
@@ -1145,7 +1320,29 @@
     const act = btn.getAttribute('data-act');
     const id = btn.getAttribute('data-id');
 
+    if (act === 'accept-doc-decl') {
+      if (!S.ui.docDeclChecked && !($('#dkDocDecl') && $('#dkDocDecl').checked)) {
+        return toast('Please tick the declaration checkbox');
+      }
+      (async () => {
+        try {
+          await LavKareAPI.recordConsent({
+            consentType: 'doctor_declaration',
+            accepted: true,
+            policyVersion: (window.LavKareLegal && LavKareLegal.ENTITY.policyVersion) || '2026-04-01',
+          });
+          S.ui.needsDoctorDeclaration = false;
+          toast('Declaration recorded');
+          LavKareAPI.enablePush().catch(() => undefined);
+          render();
+        } catch (err) {
+          toast(err.message || 'Could not record consent');
+        }
+      })();
+      return;
+    }
     if (act === 'tab') {
+      if (S.ui.needsDoctorDeclaration) return toast('Accept Doctor Declaration first');
       S.ui.tab = btn.getAttribute('data-v');
       S.ui.completedView = null;
       render();
@@ -1157,16 +1354,86 @@
       return;
     }
     if (act === 'start-consult' || act === 'open-consult') {
+      if (S.ui.needsDoctorDeclaration) return toast('Accept Doctor Declaration first');
       startConsult(id);
       return;
     }
-    if (act === 'confirm-paid') {
-      const a = getAppt(id);
-      if (!a) return;
-      a.paymentStatus = 'verified';
-      save();
+    if (act === 'pay-accept' || act === 'pay-reject-refund' || act === 'pay-reject-unpaid') {
+      const decision = act === 'pay-accept' ? 'accept' : act === 'pay-reject-refund' ? 'reject_refund' : 'reject_unpaid';
+      let reason = '';
+      if (decision !== 'accept') {
+        reason = prompt(decision === 'reject_refund' ? 'Optional rejection reason (refund will be owed)' : 'Optional note to patient') || '';
+      }
+      (async () => {
+        try {
+          const res = await LavKareAPI.paymentDecision(id, decision, { reason });
+          const idx = S.appointments.findIndex((x) => x.id === id);
+          if (idx >= 0 && res.appointment) S.appointments[idx] = res.appointment;
+          toast(decision === 'accept' ? 'Appointment confirmed' : 'Decision saved');
+          render();
+        } catch (err) {
+          toast(err.message || 'Decision failed');
+        }
+      })();
+      return;
+    }
+    if (act === 'release-meet') {
+      (async () => {
+        try {
+          const res = await LavKareAPI.releaseMeet(id, S.profile.defaultMeetUrl || undefined);
+          const idx = S.appointments.findIndex((x) => x.id === id);
+          if (idx >= 0 && res.appointment) S.appointments[idx] = res.appointment;
+          toast('Meet link shared with patient');
+          render();
+        } catch (err) {
+          toast(err.message || 'Could not share Meet');
+        }
+      })();
+      return;
+    }
+    if (act === 'delay') {
+      const minutes = Number(btn.getAttribute('data-m') || 10);
+      (async () => {
+        try {
+          const res = await LavKareAPI.setDelay(id, minutes, `Running ${minutes} minutes late`);
+          const idx = S.appointments.findIndex((x) => x.id === id);
+          if (idx >= 0 && res.appointment) S.appointments[idx] = res.appointment;
+          toast(`Delay +${minutes}m notified`);
+          render();
+        } catch (err) {
+          toast(err.message || 'Delay update failed');
+        }
+      })();
+      return;
+    }
+    if (act === 'coord-self') {
+      S.profile.isSelfCoordinator = true;
+      LavKareAPI.setSelfCoordinator(true).then(() => toast('Self-coordinator enabled')).catch(() => undefined);
       render();
-      toast(`Payment verified · ₹${a.feeAmount || 0}`);
+      return;
+    }
+    if (act === 'coord-assign') {
+      S.profile.isSelfCoordinator = false;
+      LavKareAPI.setSelfCoordinator(false).catch(() => undefined);
+      render();
+      return;
+    }
+    if (act === 'link-coord') {
+      const username = ($('#dkCoordUser') && $('#dkCoordUser').value || '').trim();
+      if (!username) return toast('Enter coordinator username');
+      S.profile.coordinatorUsername = username;
+      (async () => {
+        try {
+          const res = await LavKareAPI.linkCoordinator(username);
+          S.linkedCoordinators = [{ ...(res.link || {}), coordinator: res.link?.coordinator }];
+          if (res.user) S.profile.isSelfCoordinator = !!res.user.isSelfCoordinator;
+          toast('Coordinator linked');
+          await hydrateFromApi();
+          render();
+        } catch (err) {
+          toast(err.message || 'Link failed');
+        }
+      })();
       return;
     }
     if (act === 'view-proof') {
@@ -1331,6 +1598,32 @@
       });
       return;
     }
+    if (act === 'ai-soap') {
+      const helper = window.LavKareAI;
+      const notes = [...S.draft.adviceTags, S.draft.adviceText, (getAppt(S.ui.consult?.apptId) || {}).chiefComplaint].filter(Boolean).join('. ');
+      (helper ? helper.soap(notes) : Promise.resolve(null)).then((res) => {
+        if (!res) return toast('SOAP unavailable');
+        if (res.patientAdvice) S.draft.adviceText = res.patientAdvice;
+        const s = res.soap || {};
+        S.ui.aiPanel = `S: ${s.subjective || ''}\nO: ${s.objective || ''}\nA: ${s.assessment || ''}\nP: ${s.plan || ''}`;
+        toast('SOAP ready');
+        render();
+      });
+      return;
+    }
+    if (act === 'ai-rx-safety') {
+      const helper = window.LavKareAI;
+      const rxText = (S.ui.consult?.rxMeds || []).map((m) => `${m.name} ${m.strength || ''}`).join(', ');
+      (helper ? helper.rxSafety(rxText, '') : Promise.resolve(null)).then((res) => {
+        if (!res) return toast('Rx check unavailable');
+        S.ui.aiPanel = res.ok
+          ? (res.guidance || 'No flags detected')
+          : (res.issues || []).map((i) => `⚠ ${i.drugMatch}: ${i.reason}`).join('\n') + '\n' + (res.guidance || '');
+        toast(res.ok ? 'Rx looks clear' : 'Rx flags found');
+        render();
+      });
+      return;
+    }
     if (act === 'set-disp') {
       S.draft.disposition = btn.getAttribute('data-v');
       render();
@@ -1367,7 +1660,7 @@
       S.profile.inClinicFee = toNum(S.profile.inClinicFee, 400);
       S.profile.slotCapacity = toNum(S.profile.slotCapacity, 15);
       save();
-      toast('Profile saved');
+      persistDoctorProfile().then(() => toast('Profile saved to cloud'));
       return;
     }
     if (act === 'med-add') {
@@ -1428,6 +1721,12 @@
 
   function onChange(e) {
     const t = e.target;
+    if (t.id === 'dkDocDecl') {
+      S.ui.docDeclChecked = !!t.checked;
+      const btn = document.querySelector('[data-act="accept-doc-decl"]');
+      if (btn) btn.disabled = !t.checked;
+      return;
+    }
     if (t.matches('input[data-act="upload-photo"]') && t.files && t.files[0]) {
       readFileAsDataURL(t.files[0]).then((url) => {
         S.profile.photoDataUrl = url;
@@ -1515,6 +1814,15 @@
     document.addEventListener('change', onChange);
     document.addEventListener('input', onChange);
     document.addEventListener('keydown', onKey);
+    setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      LavKareAPI.listAppointments().then((ap) => {
+        if (ap && Array.isArray(ap.appointments)) {
+          S.appointments = ap.appointments;
+          if (!S.ui.consult) render();
+        }
+      }).catch(() => undefined);
+    }, 10000);
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);

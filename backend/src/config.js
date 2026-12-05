@@ -1,11 +1,17 @@
 'use strict';
 
 const PORT = Number(process.env.PORT || 8080);
-const JWT_SECRET = process.env.JWT_SECRET || 'lavkare-dev-secret-change-me';
+const DEV_JWT_DEFAULT = 'lavkare-dev-secret-change-me';
+const JWT_SECRET = process.env.JWT_SECRET || DEV_JWT_DEFAULT;
 const JWT_EXPIRES = process.env.JWT_EXPIRES || '7d';
 const DATABASE_URL = process.env.DATABASE_URL || '';
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY || '';
 const NODE_ENV = process.env.NODE_ENV || 'development';
+const POLICY_VERSION = process.env.POLICY_VERSION || '2026-04-01';
+const VAPID_PUBLIC_KEY = process.env.VAPID_PUBLIC_KEY || '';
+const VAPID_PRIVATE_KEY = process.env.VAPID_PRIVATE_KEY || '';
+const VAPID_SUBJECT = process.env.VAPID_SUBJECT || 'mailto:jatinpratapsingh123@gmail.com';
+const FRONTEND_ORIGIN = process.env.FRONTEND_ORIGIN || 'https://lavkare.in';
 
 const CORS_ORIGINS = (process.env.CORS_ORIGINS ||
   'https://lavkare.in,https://www.lavkare.in')
@@ -16,7 +22,6 @@ const CORS_ORIGINS = (process.env.CORS_ORIGINS ||
 function isAllowedOrigin(origin) {
   if (!origin) return true;
   if (CORS_ORIGINS.includes(origin)) return true;
-  // Allow any localhost / 127.0.0.1 port for local Pages/dev preview
   try {
     const u = new URL(origin);
     if (u.protocol === 'http:' && (u.hostname === 'localhost' || u.hostname === '127.0.0.1')) return true;
@@ -24,13 +29,29 @@ function isAllowedOrigin(origin) {
   return false;
 }
 
+/** Refuse production boot with missing/default JWT secret. */
+function assertSecureJwt() {
+  if (NODE_ENV !== 'production') return;
+  if (!process.env.JWT_SECRET || process.env.JWT_SECRET === DEV_JWT_DEFAULT) {
+    console.error('[lavkare-api] FATAL: JWT_SECRET must be set to a strong non-default value in production');
+    process.exit(1);
+  }
+}
+
 module.exports = {
   PORT,
   JWT_SECRET,
   JWT_EXPIRES,
+  DEV_JWT_DEFAULT,
   DATABASE_URL,
   GEMINI_API_KEY,
   CORS_ORIGINS,
   NODE_ENV,
+  POLICY_VERSION,
+  VAPID_PUBLIC_KEY,
+  VAPID_PRIVATE_KEY,
+  VAPID_SUBJECT,
+  FRONTEND_ORIGIN,
   isAllowedOrigin,
+  assertSecureJwt,
 };

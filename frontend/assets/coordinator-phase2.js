@@ -1,6 +1,8 @@
-/* LavKare Phase 2: Doctor Coordinator Interface */
+/* LavKare Coordinator — live Cloud Run / Postgres desk */
 (function () {
   'use strict';
+
+  if (window.LavKareAPI && !LavKareAPI.requireRole('coordinator')) return;
 
   const SHARED_KEY = 'lavkare-shared-clinic';
   const CO_KEY = 'lavkare-coordinator-phase2';
@@ -21,6 +23,8 @@
 
   const S = {
     ui: { tab: 'desk', showWalkIn: false },
+    pendingDoctors: [],
+    linkedDoctors: [],
     shared: {
       doctorName: 'Dr. Ananya Mehra',
       doctorId: 'LK-DOC-8492',
@@ -120,20 +124,46 @@
   async function hydrateFromApi() {
     if (!window.LavKareAPI || !LavKareAPI.isLoggedIn()) return;
     try {
-      const state = await LavKareAPI.getClinicState();
+      const me = await LavKareAPI.me();
+      S.linkedDoctors = me.doctors || [];
+      try {
+        const pending = await LavKareAPI.listPendingDoctors();
+        S.pendingDoctors = pending.doctors || [];
+      } catch (_) { S.pendingDoctors = []; }
+      const ap = await LavKareAPI.listAppointments();
+      if (ap && Array.isArray(ap.appointments)) {
+        S.shared.appointments = ap.appointments;
+      }
+      const state = await LavKareAPI.getClinicState().catch(() => null);
       if (state) {
-        S.shared = { ...S.shared, ...state };
+        S.shared = {
+          ...S.shared,
+          doctorName: state.doctorName || S.shared.doctorName,
+          doctorId: state.doctorId || S.shared.doctorId,
+          doctorStatus: state.doctorStatus || S.shared.doctorStatus,
+          slotCapacity: state.slotCapacity || S.shared.slotCapacity,
+          consultationFees: state.consultationFees || S.shared.consultationFees,
+          notification: state.notification,
+          updatedAt: state.updatedAt || Date.now(),
+        };
         try { localStorage.setItem(SHARED_KEY, JSON.stringify(S.shared)); } catch (_) {}
       }
       const req = await LavKareAPI.listBookingRequests().catch(() => null);
-      if (req && Array.isArray(req.requests) && req.requests.length) {
+      if (req && Array.isArray(req.requests)) {
         S.requests = req.requests;
         saveCoordinator();
       }
-    } catch (_) {}
+    } catch (err) {
+      if (err.status === 401) {
+        LavKareAPI.clearSession();
+        location.replace('/login/?role=coordinator');
+      }
+    }
   }
 
   function seedIfNeeded() {
+    // Prefer live API data; only seed empty local cache for offline preview
+    if (window.LavKareAPI && LavKareAPI.isLoggedIn()) return;
     if (!Array.isArray(S.shared.appointments) || !S.shared.appointments.length) {
       S.shared.appointments = [
         {
@@ -189,24 +219,63 @@
       desk: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7h18v10H3z"/><path d="M7 17v3M17 17v3"/></svg>',
       req: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h16v16H4z"/><path d="M8 9h8M8 13h8"/></svg>',
       slot: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18"/></svg>',
+      approve: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>',
     };
     return m[name] || '';
   }
 
+  function approvalsView() {
+    const list = S.pendingDoctors || [];
+    return `
+      <p class="co-eyebrow">NMC / registration gate</p>
+      <h1 class="co-h1">Doctor Approvals</h1>
+      <p class="co-fine" style="margin-bottom:12px">Approve only after verifying State/NMC registration. Rejected doctors cannot use clinical AI or write prescriptions.</p>
+      <div class="co-list">${list.length ? list.map((d) => `
+        <div class="co-card co-stack">
+          <div class="co-between"><strong>${esc(d.name)}</strong><span class="co-pill warn">pending</span></div>
+          <div class="co-fine">@${esc(d.username || '')} · ${esc(d.qualification || '—')} · ${esc(d.specialization || '—')}</div>
+          <div class="co-fine">Reg <strong>${esc(d.registrationNumber || '—')}</strong> · ${esc(d.registrationCouncil || '—')}</div>
+          <div class="co-fine">${esc(d.phone || '')}</div>
+          <div class="co-row" style="flex-wrap:wrap">
+            <button class="co-btn sm" data-act="approve-doc" data-id="${esc(d.id)}">Approve</button>
+            <button class="co-btn sm secondary" data-act="reject-doc" data-id="${esc(d.id)}">Reject</button>
+          </div>
+        </div>`).join('') : '<div class="co-card"><p class="co-fine" style="margin:0">No doctors awaiting approval.</p></div>'}
+      </div>
+      ${complianceFooter()}
+    `;
+  }
+
   function complianceFooter() {
-    return `<footer class="co-foot">
-      <div><strong>Operated by: JATIN PRATAP SINGH · LAVKARE</strong></div>
-      <div><a href="mailto:jatinpratapsingh123@gmail.com">jatinpratapsingh123@gmail.com</a> · <a href="tel:+917905104118">+91 7905104118</a></div>
-      <div>Ghaziabad, Uttar Pradesh, India</div>
-      <div><a href="/privacy.html">Privacy Policy</a> · <a href="/terms.html">Terms of Use</a> · <a href="/disclaimer.html">Medical Disclaimer</a></div>
-    </footer>`;
+    if (window.LavKareLegal) return LavKareLegal.footerHTML('co-foot');
+    return `<footer class="co-foot">LavKare · Udyam UDYAM-UP-29-0271619 · <a href="/contact.html">Grievance</a></footer>`;
+  }
+
+  function waBtn(a, kind) {
+    if (!window.LavKareLegal) return '';
+    const phone = a.patientPhone || a.phone || '';
+    if (!phone) return '';
+    let text = '';
+    if (kind === 'confirm') {
+      text = `LavKare: Appointment ${a.bookingRef || ''} confirmed for ${a.date} ${fmtTime(a.time)} with ${S.shared.doctorName}. Open the patient app to Check In.`;
+    } else if (kind === 'checkin') {
+      text = `LavKare reminder: Please Check In (opens 15 min before ${fmtTime(a.time)}). Ref ${a.bookingRef || ''}.`;
+    } else if (kind === 'meet') {
+      text = `LavKare: Your Meet link for ${fmtTime(a.time)} is now available in the patient app. Ref ${a.bookingRef || ''}.`;
+    }
+    return LavKareLegal.waButton(phone, text, 'WhatsApp', 'co-btn sm secondary');
   }
 
   function todaysAppointments() {
-    return S.shared.appointments.filter((a) => a.date === todayISO() && a.status !== 'cancelled');
+    return S.shared.appointments.filter((a) => a.date === todayISO() && !['cancelled', 'rejected_unpaid', 'rejected_refund_due'].includes(a.status));
   }
-  function bookedCount() { return todaysAppointments().filter((a) => a.status === 'upcoming' || a.status === 'completed').length; }
+  function bookedCount() {
+    return todaysAppointments().filter((a) => !['cancelled'].includes(a.status)).length;
+  }
   function remainingSlots() { return Math.max((S.slotConfig.dailyMaxSlots || 15) - bookedCount(), 0); }
+  function isCheckedIn(a) {
+    return a.status === 'checked_in' || a.checkedInStatus === 'waiting_room';
+  }
 
   function statusBanner() {
     const st = S.shared.doctorStatus || 'available';
@@ -223,12 +292,14 @@
   function liveDeskView() {
     const done = bookedCount();
     const cap = S.slotConfig.dailyMaxSlots || 15;
-    const waiting = todaysAppointments().filter((a) => a.checkedInStatus === 'waiting_room');
+    const waiting = todaysAppointments().filter(isCheckedIn);
     const pct = Math.min(100, Math.round((done / Math.max(cap, 1)) * 100));
     const nextWaiting = waiting[0];
+    const linked = (S.linkedDoctors || []).map((d) => `@${esc(d.username || '')} ${esc(d.name)}`).join(' · ') || 'None linked yet';
     return `
       <p class="co-eyebrow">Real-time clinic floor</p>
       <h1 class="co-h1">Live Desk</h1>
+      <div class="co-fine" style="margin-bottom:10px">Linked doctors: ${linked}</div>
       ${statusBanner()}
       ${S.liveAlert ? `<div class="co-alert pulse">
         <strong>${esc(S.liveAlert.text)}</strong>
@@ -242,17 +313,27 @@
         <div class="co-meter"><span style="width:${pct}%"></span></div>
       </div>
       <div class="co-card">
-        <h2 class="co-h2">Physical Waiting Room & Check-In Queue</h2>
+        <h2 class="co-h2">Check-In Queue · Delays · Meet Release</h2>
         <div class="co-list">${todaysAppointments().map((a) => `
-          <div class="co-item">
-            <div class="co-between"><strong>${esc(a.patientName)}</strong><span class="co-pill ${a.mode==='In-Clinic'?'soft':'ok'}">${esc(a.mode)}</span></div>
-            <div class="co-fine">${esc(fmtTime(a.time))} · ${esc(a.age)}y/${esc(a.gender)} · ${esc(a.chiefComplaint)}</div>
-            <div class="co-row">
-              ${a.checkedInStatus === 'waiting_room'
-                ? `<span class="co-pill warn">Checked-In · Waiting Room (${esc(a.checkedInAt || '--')})</span><button class="co-btn sm" data-act="send-to-doctor" data-id="${esc(a.id)}">Send to Doctor</button>`
-                : `<button class="co-btn sm secondary" data-act="final-checkin" data-id="${esc(a.id)}">Final Check-In (Ask to Wait)</button>`}
+          <div class="co-item"${isCheckedIn(a) ? ' style="outline:2px solid rgba(11,110,121,.35);background:rgba(11,110,121,.06)"' : ''}>
+            <div class="co-between">
+              <strong>${esc(a.patientName)}${isCheckedIn(a) ? ' · LIVE' : ''}</strong>
+              <span class="co-pill ${a.mode==='In-Clinic'?'soft':'ok'}">${esc(a.mode)}</span>
             </div>
-          </div>`).join('')}</div>
+            <div class="co-fine">${esc(fmtTime(a.time))} · ${esc(a.status)} · ${esc(a.paymentStatus)} · Ref ${esc(a.bookingRef || '')}</div>
+            <div class="co-fine">${esc(a.chiefComplaint || '')}${a.delayMinutes ? ` · Delay +${esc(a.delayMinutes)}m` : ''}</div>
+            <div class="co-row" style="flex-wrap:wrap">
+              ${isCheckedIn(a)
+                ? `<span class="co-pill warn">Checked in</span><button class="co-btn sm" data-act="send-to-doctor" data-id="${esc(a.id)}">Send to Doctor</button>`
+                : `<button class="co-btn sm secondary" data-act="final-checkin" data-id="${esc(a.id)}">Mark waiting</button>`}
+              <button class="co-btn sm secondary" data-act="co-delay" data-id="${esc(a.id)}" data-m="10">+10m</button>
+              <button class="co-btn sm secondary" data-act="co-delay" data-id="${esc(a.id)}" data-m="20">+20m</button>
+              ${a.paymentStatus === 'verified' && String(a.mode).includes('Online') && !a.meetReleasedAt
+                ? `<button class="co-btn sm" data-act="co-release-meet" data-id="${esc(a.id)}">Share Meet Link</button>`
+                : (a.meetReleasedAt ? `<span class="co-pill ok">Meet shared</span>` : '')}
+              ${waBtn(a, a.meetReleasedAt ? 'meet' : (a.paymentStatus === 'verified' ? 'checkin' : 'confirm'))}
+            </div>
+          </div>`).join('') || '<div class="co-fine">No appointments loaded from API yet.</div>'}</div>
       </div>
       ${nextWaiting ? `<div class="co-card"><strong>Next waiting:</strong> ${esc(nextWaiting.patientName)} · ${esc(fmtTime(nextWaiting.time))}</div>` : ''}
       ${complianceFooter()}
@@ -380,17 +461,22 @@
         <div class="co-layout">
           <nav class="co-rail">
             ${navBtn('desk','Desk',icon('desk'))}
+            ${navBtn('approvals','Approvals',icon('approve'))}
             ${navBtn('requests','Requests',icon('req'))}
             ${navBtn('slots','Slots',icon('slot'))}
           </nav>
           <main class="co-main">
             <section class="co-scroll">
-              ${S.ui.tab === 'desk' ? liveDeskView() : S.ui.tab === 'requests' ? requestsView() : slotsView()}
+              ${S.ui.tab === 'desk' ? liveDeskView()
+                : S.ui.tab === 'approvals' ? approvalsView()
+                  : S.ui.tab === 'requests' ? requestsView()
+                    : slotsView()}
             </section>
           </main>
         </div>
         <nav class="co-bottom">
           ${navBtn('desk','Desk',icon('desk'))}
+          ${navBtn('approvals','Approvals',icon('approve'))}
           ${navBtn('requests','Requests',icon('req'))}
           ${navBtn('slots','Slots',icon('slot'))}
         </nav>
@@ -438,6 +524,20 @@
     const id = b.getAttribute('data-id');
 
     if (act === 'tab') { S.ui.tab = b.getAttribute('data-v'); render(); return; }
+    if (act === 'approve-doc' || act === 'reject-doc') {
+      const status = act === 'approve-doc' ? 'approved' : 'rejected';
+      (async () => {
+        try {
+          await LavKareAPI.verifyDoctor(id, status);
+          S.pendingDoctors = (S.pendingDoctors || []).filter((d) => d.id !== id);
+          toast(status === 'approved' ? 'Doctor approved' : 'Doctor rejected');
+          render();
+        } catch (err) {
+          toast(err.message || 'Verification failed');
+        }
+      })();
+      return;
+    }
     if (act === 'share-slot-status') {
       const msg = `Dr. ${S.shared.doctorName} — ${bookedCount()}/${S.slotConfig.dailyMaxSlots} slots filled today, ${remainingSlots()} slots remaining for ${todayISO()}.`;
       if (navigator.share) navigator.share({ text: msg }).catch(() => {});
@@ -447,21 +547,65 @@
     if (act === 'final-checkin') {
       const a = S.shared.appointments.find((x) => x.id === id);
       if (!a) return;
-      a.checkedInStatus = 'waiting_room';
-      a.checkedInAt = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
-      saveShared();
-      toast('Checked in — Waiting for Doctor');
-      render();
+      (async () => {
+        try {
+          const res = await LavKareAPI.patchAppointment(id, {
+            status: 'checked_in',
+            checkedInStatus: 'waiting_room',
+            checkedInAt: new Date().toISOString(),
+          });
+          Object.assign(a, res);
+          toast('Marked waiting');
+          render();
+        } catch (err) {
+          a.checkedInStatus = 'waiting_room';
+          a.status = 'checked_in';
+          a.checkedInAt = new Date().toISOString();
+          saveShared();
+          toast(err.message || 'Checked in locally');
+          render();
+        }
+      })();
+      return;
+    }
+    if (act === 'co-delay') {
+      const minutes = Number(b.getAttribute('data-m') || 10);
+      (async () => {
+        try {
+          const res = await LavKareAPI.setDelay(id, minutes, `Running ${minutes} minutes late`);
+          const a = S.shared.appointments.find((x) => x.id === id);
+          if (a && res.appointment) Object.assign(a, res.appointment);
+          toast(`Delay +${minutes}m`);
+          render();
+        } catch (err) {
+          toast(err.message || 'Delay failed');
+        }
+      })();
+      return;
+    }
+    if (act === 'co-release-meet') {
+      (async () => {
+        try {
+          const res = await LavKareAPI.releaseMeet(id);
+          const a = S.shared.appointments.find((x) => x.id === id);
+          if (a && res.appointment) Object.assign(a, res.appointment);
+          toast('Meet link shared with patient');
+          render();
+        } catch (err) {
+          toast(err.message || 'Meet release failed');
+        }
+      })();
       return;
     }
     if (act === 'send-to-doctor' || act === 'send-next') {
-      const waiting = todaysAppointments().filter((a) => a.checkedInStatus === 'waiting_room');
+      const waiting = todaysAppointments().filter(isCheckedIn);
       const target = act === 'send-to-doctor' ? S.shared.appointments.find((x) => x.id === id) : waiting[0];
       if (!target) return toast('No waiting patient');
       target.checkedInStatus = 'sent_to_doctor';
-      target.status = 'upcoming';
+      target.status = 'in_consult';
       S.shared.appointments = [target].concat(S.shared.appointments.filter((x) => x.id !== target.id));
       S.liveAlert = null;
+      LavKareAPI.patchAppointment(target.id, { status: 'in_consult', checkedInStatus: 'sent_to_doctor' }).catch(() => undefined);
       saveShared();
       toast(`${target.patientName} sent to doctor queue`);
       render();
@@ -593,6 +737,7 @@
     seedIfNeeded();
     await hydrateFromApi();
     render();
+    if (window.LavKareAPI) LavKareAPI.enablePush().catch(() => undefined);
     // Poll Cloud Run clinic state so cross-device updates appear without same-origin storage events
     setInterval(() => { hydrateFromApi().then(() => render()).catch(() => undefined); }, 8000);
     window.addEventListener('storage', (e) => {

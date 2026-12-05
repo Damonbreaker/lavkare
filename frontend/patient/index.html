@@ -4,35 +4,22 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>LavKare — Patient</title>
-<meta name="description" content="LavKare patient app demo">
+<meta name="description" content="LavKare patient OPD booking, UPI payment, and teleconsultation">
 <meta name="theme-color" content="#F1F5F7">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="LavKare">
 <link rel="manifest" href="/manifest-patient.webmanifest">
 <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/assets/app.css">
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,600;0,9..40,700;1,9..40,400&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/patient-portal.css">
 </head>
-<body data-view="patient">
-<header class="site-brand"><img src="/assets/lavkare-logo.svg" height="34" alt="LavKare" style="height:34px; width:auto; display:block"><span>Patient app · demo</span></header>
-<main class="stage">
-  <section id="patientWrap" aria-label="Patient app">
-    <div class="phone"><div class="screen" id="pScreen"></div></div>
-  </section>
-</main>
-<div id="toast" class="glass" role="status" aria-live="polite"></div>
-<input type="file" id="fileInput" accept="application/pdf,image/*" multiple hidden>
-<div id="print-area"></div>
+<body class="pt-body" data-view="patient">
+<div id="ptApp"></div>
 <script src="/assets/api-client.js"></script>
-<script>
-  LavKareAPI.registerServiceWorker();
-  if (!LavKareAPI.requireRole('patient', { allowOfflineDemo: true })) { /* redirecting */ }
-</script>
-<script>window.LK_VIEW = 'patient';</script>
-<script src="/assets/app.js"></script>
+<script src="/assets/legal-entity.js"></script>
+<script src="/assets/patient-portal.js"></script>
 </body>
 </html>

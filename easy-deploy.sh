@@ -1,0 +1,182 @@
+#!/usr/bin/env bash
+# LavKare one-shot GCP deploy for a solo founder.
+# Project + region are pinned below — run:  ./easy-deploy.sh
+set -euo pipefail
+
+PROJECT_ID="${PROJECT_ID:-project-bfaf8ce5-6f14-4021-866}"
+REGION="${REGION:-asia-southeast1}"
+SERVICE="${SERVICE:-lavkare-api}"
+DOMAIN="${DOMAIN:-api.lavkare.in}"
+CORS_ORIGINS="${CORS_ORIGINS:-https://lavkare.in,https://www.lavkare.in,http://127.0.0.1:8765,http://localhost:8765}"
+
+ROOT="$(cd "$(dirname "$0")" && pwd)"
+SECRETS_DIR="${ROOT}/.deploy-secrets"
+SECRETS_FILE="${SECRETS_DIR}/lavkare.env"
+NODE_BIN="${NODE_BIN:-}"
+
+die() { echo "ERROR: $*" >&2; exit 1; }
+info() { echo ""; echo "==> $*"; }
+
+# Prefer a known local Node if PATH is bare (Cursor agents / CI)
+if [[ -z "$NODE_BIN" ]]; then
+  if command -v node >/dev/null 2>&1; then
+    NODE_BIN="$(command -v node)"
+  elif [[ -x "$HOME/.local/node-v22.14.0-linux-x64/bin/node" ]]; then
+    NODE_BIN="$HOME/.local/node-v22.14.0-linux-x64/bin/node"
+    export PATH="$(dirname "$NODE_BIN"):$PATH"
+  else
+    die "Node.js not found. Install Node 20+ so VAPID keys can be generated."
+  fi
+fi
+
+command -v gcloud >/dev/null 2>&1 || die "gcloud CLI not found. Install Google Cloud SDK first."
+command -v openssl >/dev/null 2>&1 || die "openssl not found."
+
+mkdir -p "$SECRETS_DIR"
+chmod 700 "$SECRETS_DIR"
+
+# Load existing secrets if present
+if [[ -f "$SECRETS_FILE" ]]; then
+  # shellcheck disable=SC1090
+  set -a
+  # shellcheck disable=SC1091
+  source "$SECRETS_FILE"
+  set +a
+  info "Loaded existing secrets from .deploy-secrets/lavkare.env"
+fi
+
+gen_secret() {
+  openssl rand -base64 48 | tr -d '\n' | tr '+/' '-_'
+}
+
+ensure_vapid() {
+  if [[ -n "${VAPID_PUBLIC_KEY:-}" && -n "${VAPID_PRIVATE_KEY:-}" ]]; then
+    return 0
+  fi
+  info "Generating Web Push VAPID key pair"
+  # Prefer web-push from backend; fall back to openssl+node crypto if missing
+  local out
+  if [[ -d "$ROOT/backend/node_modules/web-push" ]]; then
+    out="$("$NODE_BIN" -e "const w=require('$ROOT/backend/node_modules/web-push'); const k=w.generateVAPIDKeys(); process.stdout.write(k.publicKey+'\n'+k.privateKey);")"
+  else
+    out="$("$NODE_BIN" -e "
+      try {
+        const w=require('web-push');
+        const k=w.generateVAPIDKeys();
+        process.stdout.write(k.publicKey+'\n'+k.privateKey);
+      } catch (e) {
+        console.error('Install backend deps first: cd backend && npm install');
+        process.exit(1);
+      }
+    ")"
+  fi
+  VAPID_PUBLIC_KEY="$(echo "$out" | sed -n '1p')"
+  VAPID_PRIVATE_KEY="$(echo "$out" | sed -n '2p')"
+  [[ -n "$VAPID_PUBLIC_KEY" && -n "$VAPID_PRIVATE_KEY" ]] || die "Failed to generate VAPID keys"
+}
+
+[[ -n "${JWT_SECRET:-}" ]] || JWT_SECRET="$(gen_secret)"
+[[ -n "${SQL_PASS:-}" ]] || SQL_PASS="$(gen_secret)"
+ensure_vapid
+VAPID_SUBJECT="${VAPID_SUBJECT:-mailto:jatinpratapsingh123@gmail.com}"
+
+# Persist secrets (never commit — gitignored)
+umask 077
+cat > "$SECRETS_FILE" <<EOF
+# LavKare deploy secrets — DO NOT COMMIT
+# Generated/updated: $(date -u +%Y-%m-%dT%H:%M:%SZ)
+PROJECT_ID=${PROJECT_ID}
+REGION=${REGION}
+JWT_SECRET=${JWT_SECRET}
+SQL_PASS=${SQL_PASS}
+VAPID_PUBLIC_KEY=${VAPID_PUBLIC_KEY}
+VAPID_PRIVATE_KEY=${VAPID_PRIVATE_KEY}
+VAPID_SUBJECT=${VAPID_SUBJECT}
+CORS_ORIGINS=${CORS_ORIGINS}
+EOF
+chmod 600 "$SECRETS_FILE"
+info "Secrets saved to .deploy-secrets/lavkare.env (chmod 600)"
+
+info "Setting gcloud project to ${PROJECT_ID}"
+gcloud config set project "$PROJECT_ID" >/dev/null
+
+info "Enabling required Google Cloud APIs (safe to re-run)"
+gcloud services enable \
+  run.googleapis.com \
+  sqladmin.googleapis.com \
+  cloudbuild.googleapis.com \
+  artifactregistry.googleapis.com \
+  secretmanager.googleapis.com \
+  --project "$PROJECT_ID"
+
+# Export for deploy-cloudrun.sh
+export PROJECT_ID REGION SERVICE
+export JWT_SECRET SQL_PASS
+export VAPID_PUBLIC_KEY VAPID_PRIVATE_KEY VAPID_SUBJECT
+export CORS_ORIGINS
+export GEMINI_API_KEY="${GEMINI_API_KEY:-}"
+
+info "Deploying Cloud SQL + Cloud Run via deploy-cloudrun.sh"
+chmod +x "$ROOT/deploy-cloudrun.sh"
+"$ROOT/deploy-cloudrun.sh"
+
+info "Mapping custom domain ${DOMAIN} → ${SERVICE} (${REGION})"
+MAP_OK=0
+if gcloud beta run domain-mappings describe --domain="$DOMAIN" --region="$REGION" --project="$PROJECT_ID" >/dev/null 2>&1; then
+  echo "Domain mapping already exists for ${DOMAIN}."
+  MAP_OK=1
+else
+  if gcloud beta run domain-mappings create \
+    --service="$SERVICE" \
+    --domain="$DOMAIN" \
+    --region="$REGION" \
+    --project="$PROJECT_ID"; then
+    MAP_OK=1
+  else
+    echo "WARNING: domain-mappings create failed (API may vary by region)."
+    echo "You can still use the Cloud Run URL printed above, or create a Load Balancer mapping in Console."
+  fi
+fi
+
+echo ""
+echo "============================================================"
+echo "  LavKare deploy finished"
+echo "============================================================"
+RUN_URL="$(gcloud run services describe "$SERVICE" --region "$REGION" --project "$PROJECT_ID" --format='value(status.url)' 2>/dev/null || true)"
+echo "Cloud Run URL: ${RUN_URL:-unknown}"
+echo "API custom domain: https://${DOMAIN}"
+echo ""
+
+if [[ "$MAP_OK" -eq 1 ]]; then
+  echo "DNS — what to add at Cloudflare (or your DNS host):"
+  echo ""
+  # Prefer resourceRecords from the mapping
+  RR="$(gcloud beta run domain-mappings describe --domain="$DOMAIN" --region="$REGION" --project="$PROJECT_ID" --format='yaml(status.resourceRecords)' 2>/dev/null || true)"
+  if [[ -n "$RR" && "$RR" != "null" ]]; then
+    echo "$RR"
+    echo ""
+    echo "In plain English:"
+    echo "  1. Open Cloudflare DNS for lavkare.in"
+    echo "  2. Add the CNAME (or A/AAAA) record(s) printed above for host \"api\""
+    echo "  3. Wait a few minutes, then open: https://${DOMAIN}/healthz"
+  else
+    echo "In plain English:"
+    echo "  1. Open Cloudflare → DNS → lavkare.in"
+    echo "  2. Add a CNAME record:"
+    echo "       Name:  api"
+    echo "       Target: ghs.googlehosted.com"
+    echo "       Proxy:  DNS only (grey cloud) while Google verifies the domain"
+    echo "  3. After Google shows the mapping as Active, you can turn the orange cloud on if desired"
+    echo "  4. Test:  curl https://${DOMAIN}/healthz"
+  fi
+else
+  echo "DNS (fallback — mapping not created automatically):"
+  echo "  Name: api   Type: CNAME   Target: ghs.googlehosted.com   (DNS only / grey cloud first)"
+fi
+
+echo ""
+echo "Secrets file (keep private): ${SECRETS_FILE}"
+echo "Demo login: doctor@lavkare.in / demo123"
+echo "Smoke:"
+echo "  curl ${RUN_URL:-https://${DOMAIN}}/healthz"
+echo "============================================================"

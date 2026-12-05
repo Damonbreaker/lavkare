@@ -1,12 +1,7 @@
 /**
- * LavKare clinical AI helper — Cloud Run /api/clinical-ai only (+ local deterministic fallback).
+ * LavKare clinical AI helper — triage / soap / rx_safety + legacy lab/polish.
  */
 (function (root) {
-  function endpoint() {
-    const base = (root.LavKareAPI && root.LavKareAPI.baseUrl) || root.API_BASE_URL || 'https://api.lavkare.in';
-    return String(base).replace(/\/$/, '') + '/api/clinical-ai';
-  }
-
   const FALLBACK_LABS = [
     { name: 'Hemoglobin', value: '10.8', unit: 'g/dL', flag: 'Low' },
     { name: 'HbA1c', value: '7.9', unit: '%', flag: 'High' },
@@ -37,47 +32,22 @@
   function polishLocal(notes) {
     const raw = String(notes || '').trim();
     if (!raw) return 'Rest well, stay hydrated, and follow the prescribed medicines on time.';
-    const map = {
-      'low sugar': 'Follow a low-sugar diet. Prefer whole grains, vegetables, and avoid sweets and sugary drinks.',
-      'low salt': 'Reduce salt intake. Avoid pickles, papad, packaged snacks, and extra table salt.',
-      hydration: 'Drink 2.5–3 litres of clean water daily unless advised otherwise.',
-      walk: 'Take a brisk 30-minute walk daily, as tolerated.',
-      oily: 'Avoid oily, fried, and spicy foods for the next few days.',
-    };
-    let out = raw;
-    for (const [k, v] of Object.entries(map)) {
-      if (raw.toLowerCase().includes(k)) out = v;
-    }
-    if (out === raw) out = `Clinical advice: ${raw}. Please follow these instructions carefully and contact your doctor if symptoms worsen.`;
-    return out;
+    return `Clinical advice: ${raw}. Please follow these instructions carefully and contact your doctor if symptoms worsen.`;
   }
 
-  function authHeaders() {
-    const headers = { 'Content-Type': 'application/json' };
-    const token = root.LavKareAPI && root.LavKareAPI.getToken && root.LavKareAPI.getToken();
-    if (token) headers.Authorization = 'Bearer ' + token;
-    return headers;
-  }
-
-  async function callApi(action, payload) {
+  async function callApi(payload) {
     try {
       if (root.LavKareAPI && root.LavKareAPI.clinicalAi) {
-        return await root.LavKareAPI.clinicalAi({ action, ...payload });
+        return await root.LavKareAPI.clinicalAi(payload);
       }
-      const res = await fetch(endpoint(), {
-        method: 'POST',
-        headers: authHeaders(),
-        body: JSON.stringify({ action, ...payload }),
-      });
-      if (!res.ok) throw new Error('AI unavailable');
-      return await res.json();
+      return null;
     } catch (_) {
       return null;
     }
   }
 
   async function extractLabValuesFromReport(reportTextOrImage) {
-    const remote = await callApi('extractLabValuesFromReport', { input: reportTextOrImage });
+    const remote = await callApi({ action: 'extractLabValuesFromReport', input: reportTextOrImage });
     if (remote && Array.isArray(remote.labs) && remote.labs.length) {
       return remote.labs.map((l) => ({ checked: false, flag: l.flag || 'Noted', ...l }));
     }
@@ -85,10 +55,39 @@
   }
 
   async function polishClinicalAdvice(shorthandNotes) {
-    const remote = await callApi('polishClinicalAdvice', { notes: shorthandNotes });
+    const remote = await callApi({ action: 'polishClinicalAdvice', notes: shorthandNotes });
     if (remote && remote.text) return remote.text;
     return polishLocal(shorthandNotes);
   }
 
-  root.LavKareAI = { extractLabValuesFromReport, polishClinicalAdvice, FALLBACK_LABS };
+  async function triage(complaint) {
+    return (await callApi({ mode: 'triage', complaint })) || {
+      brief: ['Summarise complaint', 'Screen red flags', 'Confirm allergies'],
+      emergency_red_flag: false,
+      source: 'fallback',
+    };
+  }
+
+  async function soap(notes) {
+    return (await callApi({ mode: 'soap', notes })) || {
+      soap: { subjective: notes, objective: '', assessment: '', plan: '' },
+      patientAdvice: polishLocal(notes),
+      source: 'fallback',
+    };
+  }
+
+  async function rxSafety(prescription, allergies) {
+    return (await callApi({ mode: 'rx_safety', prescription, allergies })) || {
+      ok: true, issues: [], guidance: 'Heuristic check unavailable', source: 'fallback',
+    };
+  }
+
+  root.LavKareAI = {
+    extractLabValuesFromReport,
+    polishClinicalAdvice,
+    triage,
+    soap,
+    rxSafety,
+    FALLBACK_LABS,
+  };
 })(typeof window !== 'undefined' ? window : globalThis);

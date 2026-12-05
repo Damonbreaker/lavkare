@@ -7,75 +7,183 @@
 <meta name="theme-color" content="#F1F5F7">
 <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;600;700&display=swap" rel="stylesheet">
 <style>
-  :root{--tint:#0B6E79;--ink:#0B1215;--muted:rgba(22,28,36,.62);--line:rgba(20,30,40,.1)}
+  :root{--tint:#0B6E79;--ink:#0F172A;--muted:rgba(15,23,42,.62);--line:rgba(15,23,42,.1)}
   *{box-sizing:border-box}
-  body{margin:0;min-height:100vh;font-family:Inter,system-ui,sans-serif;color:var(--ink);
-    background:radial-gradient(1000px 600px at 0% 0%,#A7E6DE 0,transparent 55%),radial-gradient(800px 500px at 100% 0%,#C3CCFF 0,transparent 55%),#F1F5F7;
+  body{margin:0;min-height:100vh;font-family:"DM Sans",system-ui,sans-serif;color:var(--ink);
+    background:radial-gradient(1000px 600px at 0% 0%,#A7E6DE 0,transparent 55%),radial-gradient(800px 500px at 100% 0%,#C8D4E8 0,transparent 55%),#F1F5F7;
     display:flex;align-items:center;justify-content:center;padding:24px}
-  .card{width:min(420px,100%);background:rgba(255,255,255,.82);backdrop-filter:blur(16px);border:1px solid rgba(255,255,255,.8);
-    border-radius:20px;padding:28px;box-shadow:0 16px 40px rgba(16,24,40,.1)}
+  .card{width:min(440px,100%);background:rgba(255,255,255,.88);backdrop-filter:blur(16px);border:1px solid rgba(255,255,255,.85);
+    border-radius:20px;padding:28px;box-shadow:0 16px 40px rgba(15,23,42,.1)}
   img{height:36px;width:auto;display:block;margin-bottom:14px}
   h1{margin:0 0 6px;font-size:24px;letter-spacing:-.02em}
-  p{margin:0 0 18px;color:var(--muted);font-size:14px;line-height:1.45}
+  p{margin:0 0 14px;color:var(--muted);font-size:14px;line-height:1.45}
   label{display:block;font-size:12px;font-weight:650;color:var(--muted);margin:0 0 4px}
-  input,select{width:100%;min-height:44px;border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-bottom:12px;font:inherit}
-  button{width:100%;min-height:48px;border:0;border-radius:14px;background:var(--tint);color:#fff;font-weight:700;font-size:15px;cursor:pointer}
+  input,select{width:100%;min-height:44px;border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-bottom:12px;font:inherit;background:#fff}
+  button#go{width:100%;min-height:48px;border:0;border-radius:14px;background:var(--tint);color:#fff;font-weight:700;font-size:15px;cursor:pointer}
   .err{color:#B8001A;font-size:13px;min-height:18px;margin:0 0 8px}
   .hint{font-size:12px;color:var(--muted);margin-top:14px;line-height:1.5}
   .hint code{background:rgba(11,110,121,.08);padding:1px 6px;border-radius:6px}
+  .tabs{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:14px;background:rgba(15,23,42,.04);padding:4px;border-radius:12px}
+  .tabs button{border:0;background:transparent;min-height:40px;border-radius:10px;font:inherit;font-weight:650;color:var(--muted);cursor:pointer}
+  .tabs button[aria-selected="true"]{background:#fff;color:var(--tint);box-shadow:0 1px 4px rgba(15,23,42,.08)}
+  .doc-only{display:none}
+  .doc-only.show{display:block}
+  .row2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  @media(max-width:420px){.row2{grid-template-columns:1fr}}
 </style>
 </head>
 <body>
   <main class="card">
     <img src="/assets/lavkare-logo.svg" alt="LavKare">
-    <h1>Sign in</h1>
-    <p>Use your LavKare role account to open the correct portal.</p>
+    <div class="tabs" role="tablist">
+      <button type="button" id="tabLogin" aria-selected="true">Sign in</button>
+      <button type="button" id="tabSignup" aria-selected="false">Create account</button>
+    </div>
+    <h1 id="title">Sign in</h1>
+    <p id="sub">Open your patient, doctor, or coordinator portal.</p>
     <div class="err" id="err"></div>
-    <label for="role">Portal</label>
+    <label for="role">I am a</label>
     <select id="role">
+      <option value="patient">Patient</option>
       <option value="doctor">Doctor</option>
       <option value="coordinator">Coordinator</option>
-      <option value="patient">Patient</option>
     </select>
+    <div id="signupExtra" style="display:none">
+      <label for="name">Full name</label>
+      <input id="name" autocomplete="name" placeholder="Your name">
+      <label for="username">Username</label>
+      <input id="username" placeholder="priya.patient" autocomplete="username">
+      <label for="phone">Phone</label>
+      <input id="phone" type="tel" placeholder="+91 …" autocomplete="tel">
+      <div class="doc-only" id="docFields">
+        <div class="row2">
+          <div>
+            <label for="qualification">Qualification</label>
+            <input id="qualification" placeholder="MBBS, MD">
+          </div>
+          <div>
+            <label for="specialization">Specialization</label>
+            <input id="specialization" placeholder="General Physician">
+          </div>
+        </div>
+        <div class="row2">
+          <div>
+            <label for="regNo">Registration No.</label>
+            <input id="regNo" placeholder="DMC-28491">
+          </div>
+          <div>
+            <label for="council">Council</label>
+            <input id="council" placeholder="Delhi Medical Council">
+          </div>
+        </div>
+        <p class="hint" style="margin-top:0">Doctors stay <strong>pending</strong> until a coordinator approves NMC/registration.</p>
+      </div>
+    </div>
     <label for="email">Email</label>
-    <input id="email" type="email" autocomplete="username" placeholder="doctor@lavkare.in">
+    <input id="email" type="email" autocomplete="email" placeholder="you@email.com">
     <label for="password">Password</label>
-    <input id="password" type="password" autocomplete="current-password" placeholder="demo123">
+    <input id="password" type="password" autocomplete="current-password" placeholder="••••••••">
     <button id="go" type="button">Continue</button>
-    <p class="hint">Demo: <code>doctor@lavkare.in</code> / <code>coordinator@lavkare.in</code> / <code>patient@lavkare.in</code> · password <code>demo123</code><br>API: <span id="apiBase"></span></p>
+    <p class="hint">Demo: <code>doctor@lavkare.in</code> / <code>coordinator@lavkare.in</code> / <code>patient@lavkare.in</code> · <code>demo123</code><br>API: <span id="apiBase"></span></p>
   </main>
   <script src="/assets/api-client.js"></script>
   <script>
     (function () {
       const params = new URLSearchParams(location.search);
+      let mode = params.get('mode') === 'signup' ? 'signup' : 'login';
       const roleParam = params.get('role');
       if (roleParam) document.getElementById('role').value = roleParam;
+
+      const roleEl = document.getElementById('role');
+      const emailEl = document.getElementById('email');
       const defaults = {
         doctor: 'doctor@lavkare.in',
         coordinator: 'coordinator@lavkare.in',
         patient: 'patient@lavkare.in',
       };
-      const roleEl = document.getElementById('role');
-      const emailEl = document.getElementById('email');
-      emailEl.value = defaults[roleEl.value] || '';
-      roleEl.addEventListener('change', () => { emailEl.value = defaults[roleEl.value] || emailEl.value; });
+
+      function syncMode() {
+        const signup = mode === 'signup';
+        document.getElementById('tabLogin').setAttribute('aria-selected', signup ? 'false' : 'true');
+        document.getElementById('tabSignup').setAttribute('aria-selected', signup ? 'true' : 'false');
+        document.getElementById('title').textContent = signup ? 'Create account' : 'Sign in';
+        document.getElementById('sub').textContent = signup
+          ? 'Patients can start immediately. Doctors need coordinator approval.'
+          : 'Open your patient, doctor, or coordinator portal.';
+        document.getElementById('signupExtra').style.display = signup ? 'block' : 'none';
+        document.getElementById('go').textContent = signup ? 'Create account' : 'Continue';
+        document.getElementById('password').autocomplete = signup ? 'new-password' : 'current-password';
+        syncDocFields();
+        if (!signup && !emailEl.value) emailEl.value = defaults[roleEl.value] || '';
+      }
+      function syncDocFields() {
+        const show = mode === 'signup' && roleEl.value === 'doctor';
+        document.getElementById('docFields').classList.toggle('show', show);
+      }
+
+      document.getElementById('tabLogin').onclick = () => { mode = 'login'; syncMode(); };
+      document.getElementById('tabSignup').onclick = () => { mode = 'signup'; emailEl.value = ''; syncMode(); };
+      roleEl.addEventListener('change', () => {
+        if (mode === 'login') emailEl.value = defaults[roleEl.value] || emailEl.value;
+        syncDocFields();
+      });
+
       document.getElementById('apiBase').textContent = LavKareAPI.baseUrl;
       LavKareAPI.registerServiceWorker();
+      syncMode();
+
+      function routeAfter(data) {
+        const role = data.user.role;
+        const map = { doctor: '/doctor/', coordinator: '/coordinator/', patient: '/patient/' };
+        const next = params.get('next');
+        if (next && next.startsWith('/') && !next.startsWith('//')) location.href = next;
+        else location.href = map[role] || '/';
+      }
 
       async function submit() {
         const err = document.getElementById('err');
         err.textContent = '';
         try {
-          const data = await LavKareAPI.login(emailEl.value.trim(), document.getElementById('password').value);
-          const role = data.user.role;
-          const map = { doctor: '/doctor/', coordinator: '/coordinator/', patient: '/patient/' };
-          const next = params.get('next');
-          if (next && next.startsWith('/') && !next.startsWith('//')) location.href = next;
-          else location.href = map[role] || '/';
+          if (mode === 'signup') {
+            const body = {
+              role: roleEl.value,
+              email: emailEl.value.trim(),
+              password: document.getElementById('password').value,
+              name: document.getElementById('name').value.trim(),
+              username: document.getElementById('username').value.trim(),
+              phone: document.getElementById('phone').value.trim(),
+            };
+            if (roleEl.value === 'doctor') {
+              body.qualification = document.getElementById('qualification').value.trim();
+              body.specialization = document.getElementById('specialization').value.trim();
+              body.registrationNumber = document.getElementById('regNo').value.trim();
+              body.registrationCouncil = document.getElementById('council').value.trim();
+              if (!body.registrationNumber) {
+                err.textContent = 'Registration number is required for doctors';
+                return;
+              }
+            }
+            if (!body.name || !body.email || !body.password) {
+              err.textContent = 'Name, email, and password are required';
+              return;
+            }
+            const data = await LavKareAPI.register(body);
+            if (data.user.role === 'doctor' && data.user.verificationStatus !== 'approved') {
+              err.style.color = '#0B6E79';
+              err.textContent = data.message || 'Account created — awaiting coordinator approval.';
+              setTimeout(() => routeAfter(data), 1200);
+              return;
+            }
+            routeAfter(data);
+          } else {
+            const data = await LavKareAPI.login(emailEl.value.trim(), document.getElementById('password').value);
+            routeAfter(data);
+          }
         } catch (e) {
-          err.textContent = e.message || 'Login failed. Is api.lavkare.in / local API running?';
+          err.style.color = '#B8001A';
+          err.textContent = e.message || 'Request failed. Is the API running?';
         }
       }
       document.getElementById('go').addEventListener('click', submit);

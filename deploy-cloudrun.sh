@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Deploy LavKare API (backend/) to Google Cloud Run + Cloud SQL Postgres
+# Prefer ./easy-deploy.sh which generates secrets and maps api.lavkare.in
 set -euo pipefail
 
 PROJECT_ID="${PROJECT_ID:-$(gcloud config get-value project 2>/dev/null)}"
-REGION="${REGION:-asia-south1}"
+REGION="${REGION:-asia-southeast1}"
 SERVICE="${SERVICE:-lavkare-api}"
 SQL_INSTANCE="${SQL_INSTANCE:-lavkare-pg}"
 SQL_DB="${SQL_DB:-lavkare}"
@@ -11,6 +12,9 @@ SQL_USER="${SQL_USER:-lavkare}"
 SQL_PASS="${SQL_PASS:-}"
 JWT_SECRET="${JWT_SECRET:-}"
 GEMINI_API_KEY="${GEMINI_API_KEY:-}"
+VAPID_PUBLIC_KEY="${VAPID_PUBLIC_KEY:-}"
+VAPID_PRIVATE_KEY="${VAPID_PRIVATE_KEY:-}"
+VAPID_SUBJECT="${VAPID_SUBJECT:-mailto:jatinpratapsingh123@gmail.com}"
 CORS_ORIGINS="${CORS_ORIGINS:-https://lavkare.in,https://www.lavkare.in}"
 IMAGE="gcr.io/${PROJECT_ID}/${SERVICE}:latest"
 
@@ -18,18 +22,24 @@ ROOT="$(cd "$(dirname "$0")" && pwd)"
 cd "$ROOT/backend"
 
 if [[ -z "$PROJECT_ID" || "$PROJECT_ID" == "(unset)" ]]; then
-  echo "Set PROJECT_ID or run: gcloud config set project YOUR_PROJECT"
+  echo "Set PROJECT_ID or run: ./easy-deploy.sh"
   exit 1
 fi
 if [[ -z "$SQL_PASS" || -z "$JWT_SECRET" ]]; then
-  echo "Export SQL_PASS and JWT_SECRET before deploying."
+  echo "Export SQL_PASS and JWT_SECRET (or run ./easy-deploy.sh)."
   exit 1
 fi
 
 echo "==> Enable APIs"
-gcloud services enable run.googleapis.com sqladmin.googleapis.com cloudbuild.googleapis.com --project "$PROJECT_ID"
+gcloud services enable \
+  run.googleapis.com \
+  sqladmin.googleapis.com \
+  cloudbuild.googleapis.com \
+  artifactregistry.googleapis.com \
+  secretmanager.googleapis.com \
+  --project "$PROJECT_ID"
 
-echo "==> Ensure Cloud SQL instance ($SQL_INSTANCE)"
+echo "==> Ensure Cloud SQL instance ($SQL_INSTANCE) in $REGION"
 if ! gcloud sql instances describe "$SQL_INSTANCE" --project "$PROJECT_ID" >/dev/null 2>&1; then
   gcloud sql instances create "$SQL_INSTANCE" \
     --database-version=POSTGRES_15 \
@@ -38,23 +48,32 @@ if ! gcloud sql instances describe "$SQL_INSTANCE" --project "$PROJECT_ID" >/dev
     --storage-size=10GB \
     --storage-auto-increase \
     --project "$PROJECT_ID"
+else
+  EXISTING_REGION="$(gcloud sql instances describe "$SQL_INSTANCE" --project "$PROJECT_ID" --format='value(region)')"
+  echo "    Existing instance region: ${EXISTING_REGION}"
 fi
 
 echo "==> Ensure database + user"
-gcloud sql databases create "$SQL_DB" --instance="$SQL_INSTANCE" --project "$PROJECT_ID" 2>/dev/null || true
+gcloud sql databases create "$SQL_DB" --instance="$SQL_INSTANCE" --project="$PROJECT_ID" 2>/dev/null || true
 gcloud sql users create "$SQL_USER" --instance="$SQL_INSTANCE" --password="$SQL_PASS" --project "$PROJECT_ID" 2>/dev/null || \
   gcloud sql users set-password "$SQL_USER" --instance="$SQL_INSTANCE" --password="$SQL_PASS" --project "$PROJECT_ID"
 
 CONNECTION_NAME="$(gcloud sql instances describe "$SQL_INSTANCE" --project "$PROJECT_ID" --format='value(connectionName)')"
-DATABASE_URL="postgres://${SQL_USER}:${SQL_PASS}@/${SQL_DB}?host=/cloudsql/${CONNECTION_NAME}"
+# URL-encode password special chars for DATABASE_URL
+SQL_PASS_ENC="$(SQL_PASS="$SQL_PASS" python3 -c 'import os,urllib.parse; print(urllib.parse.quote(os.environ["SQL_PASS"], safe=""))')"
+DATABASE_URL="postgres://${SQL_USER}:${SQL_PASS_ENC}@/${SQL_DB}?host=/cloudsql/${CONNECTION_NAME}"
 
 echo "==> Build & push image"
 gcloud builds submit --tag "$IMAGE" --project "$PROJECT_ID"
 
 echo "==> Deploy Cloud Run"
-DEPLOY_ENV="JWT_SECRET=${JWT_SECRET},CORS_ORIGINS=${CORS_ORIGINS},PGSSL=false,DATABASE_URL=${DATABASE_URL},NODE_ENV=production"
+# Cloud Run --set-env-vars cannot contain commas inside values easily; use ^|^ delimiter
+DEPLOY_ENV="^|^JWT_SECRET=${JWT_SECRET}|CORS_ORIGINS=${CORS_ORIGINS}|PGSSL=false|DATABASE_URL=${DATABASE_URL}|NODE_ENV=production|VAPID_SUBJECT=${VAPID_SUBJECT}|POLICY_VERSION=2026-04-01"
 if [[ -n "$GEMINI_API_KEY" ]]; then
-  DEPLOY_ENV="${DEPLOY_ENV},GEMINI_API_KEY=${GEMINI_API_KEY}"
+  DEPLOY_ENV="${DEPLOY_ENV}|GEMINI_API_KEY=${GEMINI_API_KEY}"
+fi
+if [[ -n "$VAPID_PUBLIC_KEY" && -n "$VAPID_PRIVATE_KEY" ]]; then
+  DEPLOY_ENV="${DEPLOY_ENV}|VAPID_PUBLIC_KEY=${VAPID_PUBLIC_KEY}|VAPID_PRIVATE_KEY=${VAPID_PRIVATE_KEY}"
 fi
 
 gcloud run deploy "$SERVICE" \
@@ -74,6 +93,4 @@ gcloud run deploy "$SERVICE" \
 URL="$(gcloud run services describe "$SERVICE" --region "$REGION" --project "$PROJECT_ID" --format='value(status.url)')"
 echo ""
 echo "Cloud Run URL: $URL"
-echo "Map custom domain:"
-echo "  gcloud run domain-mappings create --service=$SERVICE --domain=api.lavkare.in --region=$REGION --project=$PROJECT_ID"
-echo "Smoke: curl $URL/healthz && curl -X POST $URL/api/auth/login -H 'Content-Type: application/json' -d '{\"email\":\"doctor@lavkare.in\",\"password\":\"demo123\"}'"
+echo "Smoke: curl $URL/healthz"

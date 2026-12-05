@@ -5,6 +5,7 @@
 **/.env
 **/.env.*
 !**/.env.example
+.deploy-secrets/
 
 # deps
 node_modules/
