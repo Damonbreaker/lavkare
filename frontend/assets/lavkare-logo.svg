@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="220" viewBox="0 0 860 220" fill="none" role="img" aria-label="LavKare logo">
+  <title>LavKare</title>
+  
+  
+  <g transform="translate(40,18) scale(1.15)"><g fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <path stroke="#E85A6B" stroke-width="9.5"
+        d="M60 48 C58 30 46 20 32 20 C17 20 8 33 8 48 C8 62 16 74 28 88 C38 100 50 112 58 122"/>
+  <path stroke="#E85A6B" stroke-width="9.5"
+        d="M60 48 C62 30 74 20 88 20 C103 20 112 33 112 48 C112 58 108 68 100 78"/>
+  <path stroke="#0D8A8A" stroke-width="9.5"
+        d="M100 78 C90 92 76 104 62 112 C58 114 58 118 58 122"/>
+  <path stroke="#0D8A8A" stroke-width="9.5" d="M58 122 L58 128"/>
+  <circle cx="58" cy="136" r="13" stroke="#0D8A8A" stroke-width="9.5" fill="none"/>
+  <circle cx="58" cy="136" r="4.8" fill="#0D8A8A"/>
+  <path stroke="#E85A6B" stroke-width="6.5"
+        d="M26 56 L40 56 L46 40 L54 76 L62 44 L68 56 L94 56"/>
+</g></g>
+  <g transform="translate(210,72) scale(1.25)"><g fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="10" stroke="#E85A6B">
+  <path d="M10 6 L10 64 L46 64"/>
+  <path d="M68 38 C68 24 80 16 94 16 C108 16 118 26 118 38 L118 64"/>
+  <path d="M118 40 C112 30 102 26 92 26 C78 26 68 36 68 46 C68 58 78 66 94 66 C106 66 116 60 118 52"/>
+  <path d="M140 16 L162 64 L184 16"/>
+</g><g fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="10" stroke="#0D8A8A">
+  <path d="M212 6 L212 64"/>
+  <path d="M212 35 L248 8"/>
+  <path d="M212 35 L248 64"/>
+  <path d="M270 38 C270 24 282 16 296 16 C310 16 320 26 320 38 L320 64"/>
+  <path d="M320 40 C314 30 304 26 294 26 C280 26 270 36 270 46 C270 58 280 66 296 66 C308 66 318 60 320 52"/>
+  <path d="M344 64 L344 20"/>
+  <path d="M344 28 C352 18 364 14 378 16"/>
+  <path d="M400 38 L446 38"/>
+  <path d="M444 38 C442 24 430 14 414 14 C396 14 384 28 384 42 C384 58 398 68 416 68 C430 68 440 60 444 50"/>
+  <path d="M400 38 C402 52 410 58 420 58"/>
+</g></g>
+
+</svg>

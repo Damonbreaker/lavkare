@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>LavKare — Login</title>
+<meta name="theme-color" content="#F1F5F7">
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&display=swap" rel="stylesheet">
+<style>
+  :root{--tint:#0B6E79;--ink:#0B1215;--muted:rgba(22,28,36,.62);--line:rgba(20,30,40,.1)}
+  *{box-sizing:border-box}
+  body{margin:0;min-height:100vh;font-family:Inter,system-ui,sans-serif;color:var(--ink);
+    background:radial-gradient(1000px 600px at 0% 0%,#A7E6DE 0,transparent 55%),radial-gradient(800px 500px at 100% 0%,#C3CCFF 0,transparent 55%),#F1F5F7;
+    display:flex;align-items:center;justify-content:center;padding:24px}
+  .card{width:min(420px,100%);background:rgba(255,255,255,.82);backdrop-filter:blur(16px);border:1px solid rgba(255,255,255,.8);
+    border-radius:20px;padding:28px;box-shadow:0 16px 40px rgba(16,24,40,.1)}
+  img{height:36px;width:auto;display:block;margin-bottom:14px}
+  h1{margin:0 0 6px;font-size:24px;letter-spacing:-.02em}
+  p{margin:0 0 18px;color:var(--muted);font-size:14px;line-height:1.45}
+  label{display:block;font-size:12px;font-weight:650;color:var(--muted);margin:0 0 4px}
+  input,select{width:100%;min-height:44px;border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-bottom:12px;font:inherit}
+  button{width:100%;min-height:48px;border:0;border-radius:14px;background:var(--tint);color:#fff;font-weight:700;font-size:15px;cursor:pointer}
+  .err{color:#B8001A;font-size:13px;min-height:18px;margin:0 0 8px}
+  .hint{font-size:12px;color:var(--muted);margin-top:14px;line-height:1.5}
+  .hint code{background:rgba(11,110,121,.08);padding:1px 6px;border-radius:6px}
+</style>
+</head>
+<body>
+  <main class="card">
+    <img src="/assets/lavkare-logo.svg" alt="LavKare">
+    <h1>Sign in</h1>
+    <p>Use your LavKare role account to open the correct portal.</p>
+    <div class="err" id="err"></div>
+    <label for="role">Portal</label>
+    <select id="role">
+      <option value="doctor">Doctor</option>
+      <option value="coordinator">Coordinator</option>
+      <option value="patient">Patient</option>
+    </select>
+    <label for="email">Email</label>
+    <input id="email" type="email" autocomplete="username" placeholder="doctor@lavkare.in">
+    <label for="password">Password</label>
+    <input id="password" type="password" autocomplete="current-password" placeholder="demo123">
+    <button id="go" type="button">Continue</button>
+    <p class="hint">Demo: <code>doctor@lavkare.in</code> / <code>coordinator@lavkare.in</code> / <code>patient@lavkare.in</code> · password <code>demo123</code><br>API: <span id="apiBase"></span></p>
+  </main>
+  <script src="/assets/api-client.js"></script>
+  <script>
+    (function () {
+      const params = new URLSearchParams(location.search);
+      const roleParam = params.get('role');
+      if (roleParam) document.getElementById('role').value = roleParam;
+      const defaults = {
+        doctor: 'doctor@lavkare.in',
+        coordinator: 'coordinator@lavkare.in',
+        patient: 'patient@lavkare.in',
+      };
+      const roleEl = document.getElementById('role');
+      const emailEl = document.getElementById('email');
+      emailEl.value = defaults[roleEl.value] || '';
+      roleEl.addEventListener('change', () => { emailEl.value = defaults[roleEl.value] || emailEl.value; });
+      document.getElementById('apiBase').textContent = LavKareAPI.baseUrl;
+      LavKareAPI.registerServiceWorker();
+
+      async function submit() {
+        const err = document.getElementById('err');
+        err.textContent = '';
+        try {
+          const data = await LavKareAPI.login(emailEl.value.trim(), document.getElementById('password').value);
+          const role = data.user.role;
+          const map = { doctor: '/doctor/', coordinator: '/coordinator/', patient: '/patient/' };
+          const next = params.get('next');
+          if (next && next.startsWith('/') && !next.startsWith('//')) location.href = next;
+          else location.href = map[role] || '/';
+        } catch (e) {
+          err.textContent = e.message || 'Login failed. Is api.lavkare.in / local API running?';
+        }
+      }
+      document.getElementById('go').addEventListener('click', submit);
+      document.getElementById('password').addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); });
+    })();
+  </script>
+</body>
+</html>

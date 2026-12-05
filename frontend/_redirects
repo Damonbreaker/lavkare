@@ -1,0 +1,10 @@
+# Cloudflare Pages redirects (static multi-portal — no SPA catch-all)
+/doctor      /doctor/       301
+/patient     /patient/      301
+/coordinator /coordinator/  301
+/login       /login/        301
+/frontdesk   /coordinator/  301
+/frontdesk/* /coordinator/:splat 301
+/front-desk  /coordinator/  301
+/doctors     /doctor/       301
+/patients    /patient/      301
