@@ -14,9 +14,19 @@
   html{-webkit-text-size-adjust:100%;text-size-adjust:100%;overflow-x:hidden}
   body{margin:0;min-height:100vh;font-family:"DM Sans",system-ui,sans-serif;color:var(--ink);
     background:radial-gradient(1000px 600px at 0% 0%,#A7E6DE 0,transparent 55%),radial-gradient(800px 500px at 100% 0%,#C8D4E8 0,transparent 55%),#F1F5F7;
-    display:flex;align-items:center;justify-content:center;padding:16px;overflow-x:hidden;overflow-wrap:anywhere}
-  .card{width:min(440px,100%);background:rgba(255,255,255,.88);backdrop-filter:blur(16px);border:1px solid rgba(255,255,255,.85);
+    display:flex;flex-direction:column;align-items:center;justify-content:flex-start;padding:16px 16px 0;overflow-x:hidden;overflow-wrap:anywhere}
+  .lk-wrap{width:min(480px,100%);flex:1;display:flex;flex-direction:column;align-items:stretch;justify-content:center;padding:8px 0 24px}
+  .card{width:100%;background:rgba(255,255,255,.88);backdrop-filter:blur(16px);border:1px solid rgba(255,255,255,.85);
     border-radius:20px;padding:24px;box-shadow:0 16px 40px rgba(15,23,42,.1)}
+  .lk-login-foot{
+    width:100%;max-width:640px;margin:0 auto;padding:18px 16px 28px;
+    font-size:12px;line-height:1.55;color:var(--muted);border-top:1px solid var(--line);
+    background:rgba(255,255,255,.45)
+  }
+  .lk-login-foot p{margin:0 0 8px;color:var(--muted);font-size:12px;line-height:1.55}
+  .lk-login-foot a{color:var(--tint);font-weight:650;text-decoration:none}
+  .lk-login-foot .links{display:flex;flex-wrap:wrap;gap:8px 14px;margin-top:10px;font-weight:650}
+  .lk-plain{font-weight:650;color:var(--ink)}
   img{height:36px;width:auto;display:block;margin-bottom:14px;max-width:100%}
   h1{margin:0 0 6px;font-size:clamp(20px,6vw,24px);letter-spacing:-.02em;line-height:1.2}
   p{margin:0 0 14px;color:var(--muted);font-size:14px;line-height:1.45}
@@ -36,16 +46,18 @@
   label.hint{display:flex!important;font-weight:500}
   @media(max-width:420px){
     .row2{grid-template-columns:1fr}
-    body{padding:12px;align-items:flex-start}
-    .card{padding:18px 16px;border-radius:16px;margin:8px 0}
+    body{padding:12px 12px 0}
+    .card{padding:18px 16px;border-radius:16px}
     img{height:30px}
     .tabs button{font-size:12px;min-height:38px}
   }
 </style>
 </head>
 <body>
+  <div class="lk-wrap">
+  <p class="hint" style="margin:0 0 10px"><a href="/">← LavKare home</a></p>
   <main class="card">
-    <img src="/assets/lavkare-logo.svg" alt="LavKare">
+    <a href="/"><img src="/assets/lavkare-logo.svg" alt="LavKare"></a>
     <div class="tabs" role="tablist">
       <button type="button" id="tabLogin" aria-selected="true">Sign in</button>
       <button type="button" id="tabSignup" aria-selected="false">Create account</button>
@@ -99,10 +111,20 @@
     <label for="password">Password</label>
     <input id="password" type="password" autocomplete="current-password" placeholder="••••••••">
     <button id="go" type="button">Continue</button>
-    <p class="hint">Need help? <a href="/contact">Contact Us</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a> · <a href="/refund">Refunds</a></p>
-    <p class="hint" style="margin-top:8px"><strong>LavKare</strong> — Operated by <strong>JATIN PRATAP SINGH</strong><br>
-      <a href="mailto:jatinpratapsingh123@gmail.com">jatinpratapsingh123@gmail.com</a> · <a href="tel:+917905104118">+91 7905104118</a></p>
   </main>
+  </div>
+  <footer class="lk-login-foot">
+    <p><strong>LavKare</strong> — Operated by <strong>JATIN PRATAP SINGH</strong> (Sole Proprietorship)</p>
+    <p>Email: <span class="lk-plain">jatinpratapsingh123<span>@</span>gmail.com</span></p>
+    <p>Phone: <span class="lk-plain">+91 7905104118</span> · <span class="lk-plain">7905104118</span></p>
+    <p>Udyam <strong>UDYAM-UP-29-0271619</strong> · L-1206, Urban Royale Aditya World City, Block NH-24, Aditya World City Road, Shahpur Bamheta, Ghaziabad, Uttar Pradesh - 201002</p>
+    <p class="links">
+      <a href="/contact">Contact Us</a>
+      <a href="/terms">Terms &amp; Conditions</a>
+      <a href="/privacy">Privacy Policy</a>
+      <a href="/refund">Refund &amp; Cancellation Policy</a>
+    </p>
+  </footer>
   <script src="/assets/api-client.js"></script>
   <script>
     (function () {

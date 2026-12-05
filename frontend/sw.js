@@ -1,17 +1,10 @@
-/* LavKare PWA — shell cache + Web Push */
-const CACHE = 'lavkare-shell-v3';
+/* LavKare PWA — shell cache + Web Push
+ * v5: network-first for HTML/navigation so homepage is never stuck on an old /→/login redirect.
+ */
+const CACHE = 'lavkare-shell-v5';
 const PRECACHE = [
-  '/',
-  '/login/',
-  '/patient/',
-  '/doctor/',
-  '/coordinator/',
-  '/privacy.html',
-  '/terms.html',
-  '/disclaimer.html',
-  '/contact.html',
-  '/refund.html',
   '/assets/legal.css',
+  '/assets/landing.css',
   '/assets/legal-entity.js',
   '/assets/patient-portal.css',
   '/assets/patient-portal.js',
@@ -39,9 +32,22 @@ self.addEventListener('install', (event) => {
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(
-    caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim())
+    caches.keys().then((keys) =>
+      Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k)))
+    ).then(() => self.clients.claim())
   );
 });
+
+function isDocumentRequest(req, url) {
+  if (req.mode === 'navigate') return true;
+  const accept = req.headers.get('accept') || '';
+  if (accept.includes('text/html')) return true;
+  const p = url.pathname;
+  if (p === '/' || p.endsWith('/') || p.endsWith('.html')) return true;
+  // Pretty legal URLs without .html
+  if (/^\/(privacy|terms|refund|contact|disclaimer)\/?$/.test(p)) return true;
+  return false;
+}
 
 self.addEventListener('fetch', (event) => {
   const req = event.request;
@@ -50,11 +56,22 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) return;
   if (url.hostname.startsWith('api.')) return;
 
+  // HTML / navigations: always prefer network so marketing + KYC pages stay fresh
+  if (isDocumentRequest(req, url)) {
+    event.respondWith(
+      fetch(req)
+        .then((res) => res)
+        .catch(() => caches.match(req).then((c) => c || caches.match('/')))
+    );
+    return;
+  }
+
+  // Static assets: cache-first with background refresh
   event.respondWith(
     caches.match(req).then((cached) => {
       const fetchPromise = fetch(req)
         .then((res) => {
-          if (res && res.ok && (url.pathname.startsWith('/assets/') || url.pathname.endsWith('.webmanifest') || url.pathname.endsWith('.html'))) {
+          if (res && res.ok && (url.pathname.startsWith('/assets/') || url.pathname.endsWith('.webmanifest'))) {
             const copy = res.clone();
             caches.open(CACHE).then((cache) => cache.put(req, copy)).catch(() => undefined);
           }

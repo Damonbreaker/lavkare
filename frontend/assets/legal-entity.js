@@ -26,8 +26,8 @@
     const cls = className || 'lk-legal-foot';
     return `<footer class="${cls}">
       <div><strong>${esc(ENTITY.brand)}</strong> — ${esc(ENTITY.proprietorship)}</div>
-      <div>Support Email: <a href="mailto:${esc(ENTITY.email)}">${esc(ENTITY.email)}</a></div>
-      <div>Support Phone: <a href="tel:+917905104118">${esc(ENTITY.phone)}</a></div>
+      <div>Support Email: <span>jatinpratapsingh123<span>@</span>gmail.com</span></div>
+      <div>Support Phone: <span>${esc(ENTITY.phone)}</span> · <span>${esc(ENTITY.phoneRaw)}</span></div>
       <div>Udyam <strong>${esc(ENTITY.udyam)}</strong></div>
       <div>${esc(ENTITY.address)}</div>
       <div>Grievance Officer: ${esc(ENTITY.officer)} · ${esc(ENTITY.sla)}</div>
