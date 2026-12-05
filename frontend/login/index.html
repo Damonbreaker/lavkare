@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>LavKare — Login</title>
 <meta name="theme-color" content="#F1F5F7">
-<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/assets/favicon.png" type="image/png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;600;700&display=swap" rel="stylesheet">
 <style>
@@ -52,12 +52,15 @@
     .tabs button{font-size:12px;min-height:38px}
   }
 </style>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
 </head>
 <body>
   <div class="lk-wrap">
   <p class="hint" style="margin:0 0 10px"><a href="/">← LavKare home</a></p>
   <main class="card">
-    <a href="/"><img src="/assets/lavkare-logo.svg" alt="LavKare"></a>
+    <a href="/"><img src="/assets/lavkare-logo.png" alt="LavKare"></a>
     <div class="tabs" role="tablist">
       <button type="button" id="tabLogin" aria-selected="true">Sign in</button>
       <button type="button" id="tabSignup" aria-selected="false">Create account</button>
@@ -232,5 +235,6 @@
       document.getElementById('password').addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); });
     })();
   </script>
+  <script src="/assets/pwa.js" defer></script>
 </body>
 </html>

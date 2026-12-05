@@ -409,6 +409,12 @@
               <span class="co-pill ${a.mode==='In-Clinic'?'soft':'ok'}">${esc(a.mode)}</span>
             </div>
             <div class="co-fine">${esc(fmtTime(a.time))} · ${esc(a.status)} · ${esc(a.paymentStatus)} · Ref ${esc(a.bookingRef || '')}</div>
+            ${a.rescheduleStatus === 'pending' ? `<div class="co-fine" style="margin-top:6px"><strong>Reschedule →</strong> ${esc(a.requestedDate || '')} ${esc(fmtTime(a.requestedTime || ''))}
+              · ${esc(a.rescheduleWindow === 'gte_6h' ? '≥6h (refund if rejected)' : '2–6h (non-refundable if rejected)')}</div>
+              <div class="co-row" style="margin-top:6px">
+                <button class="co-btn sm" data-act="reschedule-approve" data-id="${esc(a.id)}">Approve reschedule</button>
+                <button class="co-btn sm secondary" data-act="reschedule-reject" data-id="${esc(a.id)}">Reject reschedule</button>
+              </div>` : ''}
             <div class="co-fine">${esc(a.chiefComplaint || '')}${a.delayMinutes ? ` · Delay +${esc(a.delayMinutes)}m` : ''}</div>
             <div class="co-row" style="flex-wrap:wrap">
               ${isCheckedIn(a)
@@ -545,7 +551,7 @@
     if (!root) return;
     root.innerHTML = `
       <div class="co-shell">
-        <header class="co-head"><img src="/assets/lavkare-logo.svg" alt="LavKare"><span>Doctor Coordinator · Phase 2</span></header>
+        <header class="co-head"><img src="/assets/lavkare-logo.png" alt="LavKare"><span>Doctor Coordinator · Phase 2</span></header>
         <div class="co-layout">
           <nav class="co-rail">
             ${navBtn('desk','Desk',icon('desk'))}
@@ -727,6 +733,21 @@
           render();
         } catch (err) {
           toast(err.message || 'Meet release failed');
+        }
+      })();
+      return;
+    }
+    if (act === 'reschedule-approve' || act === 'reschedule-reject') {
+      const decision = act === 'reschedule-approve' ? 'approved' : 'rejected';
+      (async () => {
+        try {
+          const res = await LavKareAPI.decideReschedule(id, decision);
+          const a = S.shared.appointments.find((x) => x.id === id);
+          if (a && res.appointment) Object.assign(a, res.appointment);
+          toast(decision === 'approved' ? 'Reschedule approved' : 'Reschedule rejected');
+          render();
+        } catch (err) {
+          toast(err.message || 'Reschedule decision failed');
         }
       })();
       return;

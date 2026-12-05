@@ -25,7 +25,7 @@ button{cursor:pointer;border:0;background:transparent}
   display:flex;align-items:center;gap:10px;padding:10px 16px;
   background:rgba(255,255,255,.65);backdrop-filter:blur(14px);border-bottom:1px solid var(--co-line)
 }
-.co-head img{height:28px}
+.co-head img{height:34px}
 .co-head span{font-size:13px;font-weight:600;color:var(--co-muted)}
 
 .co-layout{display:flex;flex:1;min-height:0}

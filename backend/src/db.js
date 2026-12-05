@@ -233,6 +233,11 @@ async function migrate() {
     ['online_fee', 'INT DEFAULT 500'],
     ['in_clinic_fee', 'INT DEFAULT 400'],
     ['default_meet_url', "TEXT DEFAULT ''"],
+    ['clinic_name', "TEXT DEFAULT ''"],
+    ['clinic_address', "TEXT DEFAULT ''"],
+    ['clinic_maps_url', "TEXT DEFAULT ''"],
+    ['clinic_lat', 'DOUBLE PRECISION'],
+    ['clinic_lng', 'DOUBLE PRECISION'],
   ];
   for (const [col, typ] of userCols) {
     await query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS ${col} ${typ}`);
@@ -254,6 +259,12 @@ async function migrate() {
     ['cashfree_order_note', "TEXT DEFAULT ''"],
     ['cf_payment_id', "TEXT DEFAULT ''"],
     ['payment_provider', "TEXT DEFAULT ''"],
+    ['reschedule_requested_at', 'TIMESTAMPTZ'],
+    ['requested_date', 'DATE'],
+    ['requested_time', 'TEXT'],
+    ['reschedule_status', "TEXT DEFAULT ''"],
+    ['reschedule_window', "TEXT DEFAULT ''"],
+    ['refund_eligible', 'BOOLEAN'],
   ];
   for (const [col, typ] of apptCols) {
     await query(`ALTER TABLE appointments ADD COLUMN IF NOT EXISTS ${col} ${typ}`);
@@ -305,6 +316,11 @@ function publicUser(u) {
     onlineFee: u.online_fee != null ? Number(u.online_fee) : 500,
     inClinicFee: u.in_clinic_fee != null ? Number(u.in_clinic_fee) : 400,
     defaultMeetUrl: u.default_meet_url || '',
+    clinicName: u.clinic_name || '',
+    clinicAddress: u.clinic_address || '',
+    clinicMapsUrl: u.clinic_maps_url || '',
+    clinicLat: u.clinic_lat != null ? Number(u.clinic_lat) : null,
+    clinicLng: u.clinic_lng != null ? Number(u.clinic_lng) : null,
     createdAt: u.created_at || null,
   };
 }
@@ -326,6 +342,11 @@ function publicDoctorCard(u) {
     upiId: base.upiId,
     upiQrUrl: base.upiQrUrl,
     phone: base.phone,
+    clinicName: base.clinicName,
+    clinicAddress: base.clinicAddress,
+    clinicMapsUrl: base.clinicMapsUrl,
+    clinicLat: base.clinicLat,
+    clinicLng: base.clinicLng,
   };
 }
 
@@ -387,6 +408,22 @@ function mapApptRow(r, opts = {}) {
     cashfreeOrderNote: r.cashfree_order_note || '',
     cfPaymentId: r.cf_payment_id || '',
     paymentProvider: r.payment_provider || '',
+    rescheduleRequestedAt: r.reschedule_requested_at || null,
+    requestedDate: r.requested_date
+      ? (typeof r.requested_date === 'string' ? r.requested_date.slice(0, 10) : r.requested_date?.toISOString?.().slice(0, 10))
+      : null,
+    requestedTime: r.requested_time || '',
+    requestedSlot: (r.requested_date || r.requested_time)
+      ? {
+          date: r.requested_date
+            ? (typeof r.requested_date === 'string' ? r.requested_date.slice(0, 10) : r.requested_date?.toISOString?.().slice(0, 10))
+            : null,
+          time: r.requested_time || '',
+        }
+      : null,
+    rescheduleStatus: r.reschedule_status || '',
+    rescheduleWindow: r.reschedule_window || '',
+    refundEligible: r.refund_eligible == null ? null : !!r.refund_eligible,
   };
 }
 
@@ -753,6 +790,11 @@ async function updateUser(id, patch, actor) {
     online_fee: patch.onlineFee != null ? Number(patch.onlineFee) : user.online_fee,
     in_clinic_fee: patch.inClinicFee != null ? Number(patch.inClinicFee) : user.in_clinic_fee,
     default_meet_url: patch.defaultMeetUrl != null ? patch.defaultMeetUrl : user.default_meet_url,
+    clinic_name: patch.clinicName != null ? patch.clinicName : user.clinic_name,
+    clinic_address: patch.clinicAddress != null ? patch.clinicAddress : user.clinic_address,
+    clinic_maps_url: patch.clinicMapsUrl != null ? patch.clinicMapsUrl : user.clinic_maps_url,
+    clinic_lat: patch.clinicLat != null ? (patch.clinicLat === '' ? null : Number(patch.clinicLat)) : user.clinic_lat,
+    clinic_lng: patch.clinicLng != null ? (patch.clinicLng === '' ? null : Number(patch.clinicLng)) : user.clinic_lng,
     verification_status: patch.verificationStatus != null ? patch.verificationStatus : user.verification_status,
     verified_at: patch.verifiedAt != null ? patch.verifiedAt : user.verified_at,
     verified_by: patch.verifiedBy != null ? patch.verifiedBy : user.verified_by,
@@ -769,7 +811,8 @@ async function updateUser(id, patch, actor) {
       registration_number=$7, registration_council=$8, registration_year=$9,
       certificate_urls=$10::jsonb, is_self_coordinator=$11, upi_id=$12, upi_qr_url=$13,
       online_fee=$14, in_clinic_fee=$15, default_meet_url=$16,
-      verification_status=$17, verified_at=$18, verified_by=$19
+      verification_status=$17, verified_at=$18, verified_by=$19,
+      clinic_name=$20, clinic_address=$21, clinic_maps_url=$22, clinic_lat=$23, clinic_lng=$24
      WHERE id=$1`,
     [
       id, next.name, next.username || null, next.phone || null, next.qualification || null,
@@ -778,6 +821,9 @@ async function updateUser(id, patch, actor) {
       next.is_self_coordinator !== false, next.upi_id || '', next.upi_qr_url || '',
       next.online_fee ?? 500, next.in_clinic_fee ?? 400, next.default_meet_url || '',
       next.verification_status || 'pending', next.verified_at || null, next.verified_by || null,
+      next.clinic_name || '', next.clinic_address || '', next.clinic_maps_url || '',
+      next.clinic_lat != null && Number.isFinite(Number(next.clinic_lat)) ? Number(next.clinic_lat) : null,
+      next.clinic_lng != null && Number.isFinite(Number(next.clinic_lng)) ? Number(next.clinic_lng) : null,
     ]
   );
   await audit(actor, 'user.update', { id });
@@ -1131,6 +1177,27 @@ function toMemAppt(a) {
   };
 }
 
+async function enrichAppointment(mapped) {
+  if (!mapped) return mapped;
+  const doctorId = mapped.doctorUserId;
+  if (doctorId) {
+    const doc = await findUserById(doctorId);
+    if (doc) {
+      mapped.doctorName = doc.name || '';
+      mapped.doctorSpecialization = doc.specialization || '';
+      mapped.doctorQualification = doc.qualification || '';
+      mapped.clinicName = doc.clinic_name || '';
+      mapped.clinicAddress = doc.clinic_address || '';
+      mapped.clinicMapsUrl = doc.clinic_maps_url || '';
+      mapped.clinicLat = doc.clinic_lat != null ? Number(doc.clinic_lat) : null;
+      mapped.clinicLng = doc.clinic_lng != null ? Number(doc.clinic_lng) : null;
+    }
+  }
+  const rx = await getLatestPrescriptionForAppointment(mapped.id);
+  if (rx) mapped.prescription = rx;
+  return mapped;
+}
+
 async function listAppointments({ viewerRole, patientUserId, doctorUserId } = {}) {
   let rows;
   if (usingMemory) {
@@ -1141,17 +1208,21 @@ async function listAppointments({ viewerRole, patientUserId, doctorUserId } = {}
   }
   if (patientUserId) rows = rows.filter((r) => (r.patient_user_id || r.patientUserId) === patientUserId);
   if (doctorUserId) rows = rows.filter((r) => (r.doctor_user_id || r.doctorUserId) === doctorUserId);
-  return rows.map((r) => mapApptRow(r, { viewerRole }));
+  const mapped = rows.map((r) => mapApptRow(r, { viewerRole }));
+  return Promise.all(mapped.map(enrichAppointment));
 }
 
 async function getAppointment(id, viewerRole) {
+  let mapped = null;
   if (usingMemory) {
     const r = mem.appointments.find((x) => x.id === id);
-    return r ? mapApptRow(r, { viewerRole }) : null;
+    mapped = r ? mapApptRow(r, { viewerRole }) : null;
+  } else {
+    const res = await query('SELECT * FROM appointments WHERE id=$1', [id]);
+    if (!res.rows.length) return null;
+    mapped = mapApptRow(res.rows[0], { viewerRole });
   }
-  const res = await query('SELECT * FROM appointments WHERE id=$1', [id]);
-  if (!res.rows.length) return null;
-  return mapApptRow(res.rows[0], { viewerRole });
+  return enrichAppointment(mapped);
 }
 
 async function getAppointmentRaw(id) {
@@ -1505,6 +1576,38 @@ async function patchBookingRequest(id, patch, actor) {
   return r;
 }
 
+function mapPrescription(row) {
+  if (!row) return null;
+  const payload = row.payload && typeof row.payload === 'object' ? row.payload : {};
+  return {
+    id: row.id || payload.id,
+    apptId: row.appt_id || payload.apptId || null,
+    consultationId: row.consultation_id || payload.consultationId || null,
+    doctorId: row.doctor_id || payload.doctorId || null,
+    patientName: row.patient_name || payload.patientName || '',
+    createdAt: row.created_at || payload.createdAt || null,
+    diagnosis: payload.dx || payload.diagnosis || '',
+    meds: payload.meds || payload.medicines || [],
+    advice: payload.advice || payload.adviceText || '',
+    followUp: payload.followUp || '',
+    notes: payload.notes || payload.clinicalNotes || '',
+    raw: payload,
+  };
+}
+
+async function getLatestPrescriptionForAppointment(apptId) {
+  if (!apptId) return null;
+  if (usingMemory) {
+    const hit = mem.prescriptions.find((p) => (p.apptId || p.appt_id) === apptId);
+    return hit ? mapPrescription({ ...hit, payload: hit, appt_id: hit.apptId }) : null;
+  }
+  const res = await query(
+    `SELECT * FROM prescriptions WHERE appt_id=$1 ORDER BY created_at DESC LIMIT 1`,
+    [apptId]
+  );
+  return res.rows[0] ? mapPrescription(res.rows[0]) : null;
+}
+
 async function savePrescription(rx, actor) {
   if (!rx.id) rx.id = uid('rx');
   if (usingMemory) {
@@ -1519,6 +1622,139 @@ async function savePrescription(rx, actor) {
   );
   await audit(actor, 'prescription.save', { id: rx.id });
   return rx;
+}
+
+function hoursUntilAppointment(dateStr, timeStr) {
+  const start = new Date(`${String(dateStr).slice(0, 10)}T${String(timeStr || '00:00').slice(0, 5)}:00`);
+  return (start.getTime() - Date.now()) / 3600000;
+}
+
+async function requestReschedule(appointmentId, { preferredDate, preferredTime }, actor) {
+  const raw = await getAppointmentRaw(appointmentId);
+  if (!raw) {
+    const err = new Error('Appointment not found');
+    err.status = 404;
+    throw err;
+  }
+  const patientId = raw.patient_user_id || raw.patientUserId;
+  if (actor.role === 'patient' && patientId !== actor.id) {
+    const err = new Error('Forbidden');
+    err.status = 403;
+    throw err;
+  }
+  const dateStr = typeof raw.date === 'string' ? raw.date.slice(0, 10) : raw.date?.toISOString?.().slice(0, 10);
+  const hours = hoursUntilAppointment(dateStr, raw.time);
+  if (hours < 2) {
+    const err = new Error('Reschedule requests must be made at least 2 hours before the appointment');
+    err.status = 400;
+    throw err;
+  }
+  if (!preferredDate || !preferredTime) {
+    const err = new Error('preferredDate and preferredTime are required');
+    err.status = 400;
+    throw err;
+  }
+  const window = hours >= 6 ? 'gte_6h' : 'lt_6h';
+  const now = new Date().toISOString();
+  if (usingMemory) {
+    Object.assign(raw, {
+      reschedule_requested_at: now,
+      requested_date: preferredDate,
+      requested_time: preferredTime,
+      reschedule_status: 'pending',
+      reschedule_window: window,
+    });
+  } else {
+    await query(
+      `UPDATE appointments SET
+         reschedule_requested_at=NOW(),
+         requested_date=$2::date,
+         requested_time=$3,
+         reschedule_status='pending',
+         reschedule_window=$4,
+         updated_at=NOW()
+       WHERE id=$1`,
+      [appointmentId, preferredDate, preferredTime, window]
+    );
+  }
+  await audit(actor, 'appointment.reschedule.request', {
+    appointmentId, preferredDate, preferredTime, window, hoursUntil: hours,
+  });
+  return getAppointment(appointmentId, actor.role);
+}
+
+async function decideReschedule(appointmentId, decision, actor) {
+  const raw = await getAppointmentRaw(appointmentId);
+  if (!raw) {
+    const err = new Error('Appointment not found');
+    err.status = 404;
+    throw err;
+  }
+  if ((raw.reschedule_status || '') !== 'pending') {
+    const err = new Error('No pending reschedule request');
+    err.status = 400;
+    throw err;
+  }
+  const window = raw.reschedule_window || 'lt_6h';
+  const reqDate = raw.requested_date
+    ? (typeof raw.requested_date === 'string' ? raw.requested_date.slice(0, 10) : raw.requested_date?.toISOString?.().slice(0, 10))
+    : null;
+  const reqTime = raw.requested_time || '';
+
+  if (decision === 'approved') {
+    if (usingMemory) {
+      raw.date = reqDate || raw.date;
+      raw.time = reqTime || raw.time;
+      raw.reschedule_status = 'approved';
+      raw.reschedule_requested_at = raw.reschedule_requested_at;
+    } else {
+      await query(
+        `UPDATE appointments SET
+           date=COALESCE($2::date, date),
+           time=COALESCE(NULLIF($3,''), time),
+           reschedule_status='approved',
+           updated_at=NOW()
+         WHERE id=$1`,
+        [appointmentId, reqDate, reqTime]
+      );
+    }
+  } else if (decision === 'rejected') {
+    const refundEligible = window === 'gte_6h';
+    if (usingMemory) {
+      raw.reschedule_status = 'rejected';
+      raw.refund_eligible = refundEligible;
+      if (refundEligible && (raw.payment_status === 'verified' || raw.paymentStatus === 'verified')) {
+        raw.payment_status = 'verified_refund_due';
+        raw.paymentStatus = 'verified_refund_due';
+        raw.status = 'cancelled';
+        raw.rejection_reason = 'Reschedule rejected — full refund eligible (≥6h notice)';
+      } else {
+        raw.rejection_reason = raw.rejection_reason
+          || 'Reschedule rejected — non-refundable (request made less than 6 hours before appointment)';
+      }
+    } else {
+      await query(
+        `UPDATE appointments SET
+           reschedule_status='rejected',
+           refund_eligible=$2,
+           payment_status=CASE WHEN $2 AND payment_status='verified' THEN 'verified_refund_due' ELSE payment_status END,
+           status=CASE WHEN $2 AND payment_status='verified' THEN 'cancelled' ELSE status END,
+           rejection_reason=CASE
+             WHEN $2 THEN 'Reschedule rejected — full refund eligible (≥6h notice)'
+             ELSE COALESCE(NULLIF(rejection_reason,''), 'Reschedule rejected — non-refundable (request made less than 6 hours before appointment)')
+           END,
+           updated_at=NOW()
+         WHERE id=$1`,
+        [appointmentId, refundEligible]
+      );
+    }
+  } else {
+    const err = new Error('decision must be approved or rejected');
+    err.status = 400;
+    throw err;
+  }
+  await audit(actor, 'appointment.reschedule.decide', { appointmentId, decision, window });
+  return getAppointment(appointmentId, actor.role);
 }
 
 async function findAppointmentByCashfreeOrderId(orderId) {
@@ -1923,6 +2159,10 @@ module.exports = {
   upsertBookingRequest,
   patchBookingRequest,
   savePrescription,
+  getLatestPrescriptionForAppointment,
+  requestReschedule,
+  decideReschedule,
+  hoursUntilAppointment,
   findAppointmentByCashfreeOrderId,
   setCashfreeOrderId,
   settleCashfreePayment,

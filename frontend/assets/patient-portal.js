@@ -66,6 +66,50 @@
     const slot = new Date(`${a.date}T${a.time}:00`);
     return Date.now() >= slot.getTime() - 15 * 60 * 1000;
   }
+  function hoursUntilAppt(a) {
+    const start = new Date(`${a.date}T${String(a.time || '00:00').slice(0, 5)}:00`);
+    return (start.getTime() - Date.now()) / 3600000;
+  }
+  function canReschedule(a) {
+    if (!['confirmed', 'checked_in', 'pending_payment'].includes(a.status) && a.paymentStatus !== 'verified') return false;
+    if (['completed', 'cancelled', 'rejected_unpaid', 'rejected_refund_due'].includes(a.status)) return false;
+    if (a.rescheduleStatus === 'pending') return false;
+    return hoursUntilAppt(a) >= 2;
+  }
+  function mapsBlock(address, mapsUrl, lat, lng) {
+    if (!address && !mapsUrl && !(lat && lng)) return '';
+    const q = mapsUrl || (lat && lng ? `${lat},${lng}` : address);
+    const directions = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}`;
+    let embed = '';
+    if (S.mapsKey && (address || (lat && lng))) {
+      const embedQ = (lat && lng) ? `${lat},${lng}` : address;
+      embed = `<iframe title="Clinic map" loading="lazy" referrerpolicy="no-referrer-when-downgrade"
+        style="width:100%;height:180px;border:0;border-radius:12px;margin:10px 0"
+        src="https://www.google.com/maps/embed/v1/place?key=${encodeURIComponent(S.mapsKey)}&q=${encodeURIComponent(embedQ)}"></iframe>`;
+    } else if (address || mapsUrl) {
+      embed = `<iframe title="Clinic map" loading="lazy" style="width:100%;height:180px;border:0;border-radius:12px;margin:10px 0"
+        src="https://maps.google.com/maps?q=${encodeURIComponent(q)}&z=15&output=embed"></iframe>`;
+    }
+    return `<div class="pt-fine" style="margin-top:8px"><strong>Clinic</strong><br>${esc(address || '—')}</div>
+      ${embed}
+      <a class="pt-btn sm secondary" href="${esc(directions)}" target="_blank" rel="noopener">View on Google Maps / Get Directions</a>`;
+  }
+  function prescriptionBlock(a) {
+    const rx = a.prescription;
+    if (!rx) return `<div class="pt-fine" style="margin-top:8px">No prescription / clinical notes yet.</div>`;
+    const meds = Array.isArray(rx.meds) ? rx.meds : [];
+    return `<details style="margin-top:10px">
+      <summary class="pt-fine"><strong>Doctor's Prescription / Clinical Notes</strong></summary>
+      <div class="pt-ai-box" style="margin-top:8px">
+        ${rx.diagnosis ? `<div><strong>Dx:</strong> ${esc(rx.diagnosis)}</div>` : ''}
+        ${meds.length ? `<div style="margin-top:6px"><strong>Meds</strong><ul>${meds.map((m) => `<li>${esc(typeof m === 'string' ? m : [m.name, m.dose, m.freq, m.duration].filter(Boolean).join(' · '))}</li>`).join('')}</ul></div>` : ''}
+        ${rx.advice ? `<div style="margin-top:6px"><strong>Advice:</strong> ${esc(rx.advice)}</div>` : ''}
+        ${rx.notes ? `<div style="margin-top:6px"><strong>Notes:</strong> ${esc(rx.notes)}</div>` : ''}
+        ${rx.followUp ? `<div class="pt-fine" style="margin-top:6px">Follow-up: ${esc(rx.followUp)}</div>` : ''}
+        <button class="pt-btn sm secondary" style="margin-top:8px" data-act="print-rx" data-id="${esc(a.id)}">Print / Save</button>
+      </div>
+    </details>`;
+  }
 
   const S = {
     user: api.getUser(),
@@ -85,6 +129,7 @@
     },
     pay: null, // { appointmentId, payment payload }
     payBusy: false,
+    mapsKey: '',
     triage: { input: '', result: null, loading: false },
     loading: true,
     error: '',
@@ -107,12 +152,14 @@
       const me = await api.me();
       S.user = me.user;
       api.setSession(api.getToken(), me.user);
-      const [docs, appts] = await Promise.all([
+      const [docs, appts, cfg] = await Promise.all([
         api.listDoctors(),
         api.listAppointments(),
+        api.publicConfig().catch(() => ({})),
       ]);
       S.doctors = docs.doctors || [];
       S.appointments = appts.appointments || [];
+      S.mapsKey = cfg.googleMapsApiKey || '';
       if (!S.book.doctorId && S.doctors[0]) S.book.doctorId = S.doctors[0].id;
       S.error = '';
     } catch (e) {
@@ -177,14 +224,22 @@
     const checkIn = canCheckIn(a) && a.status === 'confirmed'
       ? `<button class="pt-btn sm secondary" data-act="checkin" data-id="${esc(a.id)}">Check in</button>`
       : (a.status === 'checked_in' ? `<span class="pt-pill ok">In waiting room</span>` : '');
+    const resched = a.rescheduleStatus === 'pending'
+      ? `<span class="pt-pill warn">Reschedule pending → ${esc(a.requestedDate || '')} ${esc(fmtTime(a.requestedTime || ''))}</span>`
+      : (canReschedule(a)
+        ? `<button class="pt-btn sm secondary" data-act="reschedule" data-id="${esc(a.id)}">Request reschedule</button>`
+        : '');
+    const inClinic = String(a.mode || '').toLowerCase().includes('clinic');
+    const maps = inClinic ? mapsBlock(a.clinicAddress, a.clinicMapsUrl, a.clinicLat, a.clinicLng) : '';
 
     return `<div class="pt-card" ${highlight ? 'style="border-color:rgba(11,110,121,.35)"' : ''}>
       <div class="pt-between">
         <div>
-          <strong style="font-size:17px">${esc(a.patientName)}</strong>
+          <strong style="font-size:17px">${esc(a.doctorName || 'Doctor')}</strong>
+          <div class="pt-fine">${esc(a.doctorSpecialization || a.doctorQualification || '')}</div>
           <div class="pt-fine">${esc(a.date)} · ${esc(fmtTime(a.time))} · ${esc(a.mode)}</div>
           <div class="pt-fine">${esc(a.chiefComplaint || '')}</div>
-          <div class="pt-fine">Ref ${esc(a.bookingRef || a.id)}</div>
+          <div class="pt-fine">Patient ${esc(a.patientName || '')} · Ref ${esc(a.bookingRef || a.id)}</div>
         </div>
         <div style="text-align:right;display:grid;gap:6px;justify-items:end">
           ${statusPill(a)}${payPill(a)}
@@ -192,7 +247,9 @@
       </div>
       ${delay}
       ${a.rejectionReason ? `<div class="pt-alert">${esc(a.rejectionReason)}</div>` : ''}
-      <div class="pt-row" style="margin-top:12px">${payActions}${checkIn}${meet}</div>
+      ${maps}
+      ${prescriptionBlock(a)}
+      <div class="pt-row" style="margin-top:12px;flex-wrap:wrap">${payActions}${checkIn}${meet}${resched}</div>
     </div>`;
   }
 
@@ -213,6 +270,7 @@
               <span class="pt-fine">${esc(doc.qualification || '')} · ${esc(doc.specialization || '')}</span>
               <span class="pt-pill ok">Reg ${esc(doc.registrationNumber || '—')} · ${esc(doc.registrationCouncil || '')}</span>
               <span class="pt-fine">Online ₹${esc(doc.onlineFee)} · Clinic ₹${esc(doc.inClinicFee)}</span>
+              ${doc.clinicAddress ? `<span class="pt-fine">Clinic: ${esc(doc.clinicAddress)}</span>` : ''}
             </button>`).join('') || '<div class="pt-empty">No verified doctors yet.</div>'}
         </div>
       </div>
@@ -223,6 +281,7 @@
             <option value="In-Clinic" ${S.book.mode === 'In-Clinic' ? 'selected' : ''}>In-clinic</option>
           </select>
         </div>
+        ${S.book.mode === 'In-Clinic' && d ? mapsBlock(d.clinicAddress, d.clinicMapsUrl, d.clinicLat, d.clinicLng) : ''}
         <div class="pt-row">
           <div class="pt-field" style="flex:1"><label>Date</label><input type="date" id="bkDate" value="${esc(S.book.date)}"></div>
           <div class="pt-field" style="flex:1"><label>Time</label><input type="time" id="bkTime" value="${esc(S.book.time)}"></div>
@@ -247,7 +306,7 @@
         </label>
         <label class="pt-check" style="margin-top:10px">
           <input type="checkbox" id="bkHonestyConsent" ${S.book.honestyConsent ? 'checked' : ''}>
-          <span><strong>Payment Declaration:</strong> I will complete payment via Cashfree’s secure checkout. I understand I must cancel ≥ <strong>6 hours</strong> before the slot for a full refund; late cancels / no-shows are non-refundable; doctor cancel / no-join triggers a <strong>100% automatic refund</strong> in 7–10 working days (<a href="/refund" target="_blank" rel="noopener">Refund Policy</a>).</span>
+          <span><strong>Payment Declaration:</strong> I will pay via Cashfree. Cancel/reschedule with refund eligibility ≥ <strong>6 hours</strong> before; reschedule requests allowed until <strong>2 hours</strong> before (if rejected under 6h: non-refundable). Doctor cancel/no-join → 100% auto refund in 7–10 working days (<a href="/refund" target="_blank" rel="noopener">Refund Policy</a>).</span>
         </label>
         <button class="pt-btn" style="margin-top:14px" data-act="confirm-book" ${!(S.book.teleConsent && S.book.honestyConsent && d) ? 'disabled' : ''}>Confirm &amp; Pay Now</button>
       </div>`;
@@ -270,11 +329,17 @@
   }
 
   function renderVisits() {
-    const list = [...S.appointments].sort((a, b) => (b.date + b.time).localeCompare(a.date + a.time));
+    const upcoming = S.appointments
+      .filter((a) => !['completed', 'cancelled', 'rejected_refund_due', 'rejected_unpaid'].includes(a.status))
+      .sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
+    const all = [...S.appointments].sort((a, b) => (b.date + b.time).localeCompare(a.date + a.time));
     return `
-      <h1 class="pt-h1">Visits</h1>
-      <p class="pt-sub">Live status from the clinic — payment, delays, and Meet release.</p>
-      ${list.map((a) => renderApptCard(a, false)).join('') || '<div class="pt-card pt-empty">No visits yet.</div>'}`;
+      <h1 class="pt-h1">Appointment History</h1>
+      <p class="pt-sub">Upcoming, completed, rescheduled, and cancelled visits with prescriptions.</p>
+      <h2 style="font-size:16px;margin:14px 0 8px">Upcoming</h2>
+      ${upcoming.map((a) => renderApptCard(a, false)).join('') || '<div class="pt-card pt-empty">No upcoming appointments.</div>'}
+      <h2 style="font-size:16px;margin:18px 0 8px">Full history</h2>
+      ${all.map((a) => renderApptCard(a, false)).join('') || '<div class="pt-card pt-empty">No visits yet.</div>'}`;
   }
 
   function footer() {
@@ -301,7 +366,7 @@
     root.innerHTML = `
       <div class="pt-shell">
         <div class="pt-top">
-          <img src="/assets/lavkare-logo.svg" alt="LavKare">
+          <img src="/assets/lavkare-logo.png" alt="LavKare">
           <div class="who">${esc(S.user?.name || 'Patient')}<br><span class="pt-fine">@${esc(S.user?.username || 'patient')}</span></div>
         </div>
         ${body}
@@ -439,6 +504,43 @@
       } catch (err) {
         toast(err.message || 'Check-in not available yet');
       }
+      return;
+    }
+    if (act === 'reschedule') {
+      const id = el.getAttribute('data-id');
+      const a = S.appointments.find((x) => x.id === id);
+      if (!a) return;
+      const date = prompt('Preferred new date (YYYY-MM-DD)', a.date || todayISO());
+      if (!date) return;
+      const time = prompt('Preferred new time (HH:MM)', a.time || '10:30');
+      if (!time) return;
+      try {
+        await api.requestReschedule(id, date, time);
+        toast('Reschedule request sent');
+        await refresh();
+      } catch (err) {
+        toast(err.message || 'Reschedule failed');
+      }
+      return;
+    }
+    if (act === 'print-rx') {
+      const a = S.appointments.find((x) => x.id === el.getAttribute('data-id'));
+      const rx = a?.prescription;
+      if (!rx) return toast('No prescription');
+      const w = window.open('', '_blank');
+      if (!w) return toast('Allow pop-ups to print');
+      const meds = Array.isArray(rx.meds) ? rx.meds : [];
+      w.document.write(`<!doctype html><html><head><title>Prescription — LavKare</title>
+        <style>body{font-family:system-ui,sans-serif;padding:24px;color:#0f172a} h1{font-size:20px} li{margin:4px 0}</style></head><body>
+        <h1>LavKare prescription</h1>
+        <p>${esc(a.doctorName || 'Doctor')} · ${esc(a.date)} ${esc(a.time)} · Ref ${esc(a.bookingRef || a.id)}</p>
+        <p><strong>Patient:</strong> ${esc(a.patientName || '')}</p>
+        ${rx.diagnosis ? `<p><strong>Diagnosis:</strong> ${esc(rx.diagnosis)}</p>` : ''}
+        <p><strong>Medicines</strong></p><ul>${meds.map((m) => `<li>${esc(typeof m === 'string' ? m : [m.name, m.dose, m.freq, m.duration].filter(Boolean).join(' · '))}</li>`).join('') || '<li>None listed</li>'}</ul>
+        ${rx.advice ? `<p><strong>Advice:</strong> ${esc(rx.advice)}</p>` : ''}
+        ${rx.notes ? `<p><strong>Notes:</strong> ${esc(rx.notes)}</p>` : ''}
+        <script>window.print()</script></body></html>`);
+      w.document.close();
     }
   }
 

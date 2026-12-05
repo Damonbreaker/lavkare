@@ -29,7 +29,7 @@ button{cursor:pointer; border:0; background:transparent}
   background:rgba(255,255,255,.55); backdrop-filter:blur(18px); -webkit-backdrop-filter:blur(18px);
   border-bottom:1px solid var(--dk-line); flex:none;
 }
-.dk-brandbar img{height:28px; width:auto; display:block}
+.dk-brandbar img{height:34px; width:auto; display:block}
 .dk-brandbar span{font-size:13px; font-weight:600; color:var(--dk-muted); min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
 
 .dk-layout{display:flex; flex:1; min-height:0; position:relative}
@@ -71,7 +71,7 @@ button{cursor:pointer; border:0; background:transparent}
   .dk-side{display:flex}
   .dk-scroll{padding:22px 28px 32px}
   .dk-brandbar{padding:12px 22px}
-  .dk-brandbar img{height:32px}
+  .dk-brandbar img{height:38px}
 }
 
 /* Cards & typography */
@@ -179,7 +179,7 @@ button{cursor:pointer; border:0; background:transparent}
   font-size:10px; line-height:1.35; max-width:280px; margin:0 auto;
 }
 .dk-lh-preview .lh-top{display:flex; gap:8px; align-items:center; border-bottom:1.5px solid var(--dk-tint); padding-bottom:6px; margin-bottom:6px}
-.dk-lh-preview .lh-logo{width:28px; height:28px; object-fit:contain}
+.dk-lh-preview .lh-logo{width:auto; height:28px; max-width:140px; object-fit:contain}
 .dk-lh-preview .lh-title{font-weight:800; font-size:11px; color:var(--dk-tint-2)}
 .dk-lh-preview .lh-cred{font-size:9px; color:var(--dk-muted)}
 .dk-lh-preview .lh-bar{font-size:8px; color:var(--dk-muted); margin-top:4px}
@@ -253,7 +253,7 @@ button{cursor:pointer; border:0; background:transparent}
   background:#fff; border:1px solid var(--dk-line); border-radius:16px; padding:14px; margin-bottom:14px;
 }
 .dk-rx-letterhead .lh-top{display:flex; gap:10px; align-items:center; border-bottom:2px solid var(--dk-tint); padding-bottom:8px; margin-bottom:8px}
-.dk-rx-letterhead .lh-logo{width:40px; height:40px; object-fit:contain}
+.dk-rx-letterhead .lh-logo{width:auto; height:40px; max-width:180px; object-fit:contain}
 .dk-patient-strip{
   display:flex; flex-wrap:wrap; gap:6px 12px; padding:10px 12px; border-radius:12px;
   background:var(--dk-soft); font-size:13px; margin-bottom:12px;

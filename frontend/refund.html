@@ -4,10 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Refund &amp; Cancellation Policy — LavKare</title>
-<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/assets/favicon.png" type="image/png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/assets/legal.css">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
 </head>
 <body>
   <main class="legal-wrap">
@@ -26,14 +29,15 @@
     <h2>1. How payments work</h2>
     <p>At booking you see the consultation fee in Indian Rupees (₹) and pay securely via Cashfree (UPI, cards, or netbanking). You receive a booking reference <code>LK-XXXXXX</code>. After successful payment, the appointment is confirmed and (for online visits) the Meet link unlocks automatically.</p>
 
-    <h2>2. Patient cancellation</h2>
+    <h2>2. Patient cancellation &amp; reschedule</h2>
     <div class="legal-ok">
-      Patients must cancel or notify LavKare at least <strong>6 hours prior</strong> to the scheduled consultation start time to be eligible for a <strong>full refund</strong>.
+      <strong>Cancellation &amp; reschedule with refund (≥ 6 hours prior):</strong> Patients can cancel or request a reschedule with refund eligibility up to <strong>6 hours before</strong> the scheduled appointment. If a reschedule request made at least 6 hours prior is <em>rejected</em> by the doctor/coordinator, the patient receives a <strong>full refund</strong>.
     </div>
     <ul>
       <li><strong>Cancel ≥ 6 hours before the slot:</strong> Full refund of the consultation fee to the original payment method.</li>
-      <li><strong>Cancel less than 6 hours before the scheduled slot:</strong> Non-refundable.</li>
-      <li><strong>Patient no-show</strong> (failure to join / attend without timely cancellation): Non-refundable.</li>
+      <li><strong>Late reschedule request (2 to 6 hours prior):</strong> Patients may still raise a reschedule request up to <strong>2 hours</strong> before the appointment. If the doctor/coordinator <em>approves</em>, the slot is updated. If <em>rejected</em>, the visit is <strong>non-refundable</strong>.</li>
+      <li><strong>Less than 2 hours before the slot:</strong> Reschedule requests are blocked in the app.</li>
+      <li><strong>Cancel less than 6 hours before the scheduled slot</strong> or <strong>patient no-show</strong>: Non-refundable.</li>
       <li><strong>Before payment is completed:</strong> Simply do not pay; no charge is raised.</li>
     </ul>
 
@@ -57,6 +61,7 @@
     <ul>
       <li>Consultation already completed as booked.</li>
       <li>Patient cancellation less than 6 hours before the scheduled start time.</li>
+      <li>Reschedule request made between 2–6 hours before the appointment and then rejected.</li>
       <li>Patient no-show without timely cancellation (≥ 6 hours notice).</li>
       <li>Fraudulent payment activity or abuse of checkout — no refund claim; account may be restricted (see Terms).</li>
     </ul>
@@ -89,5 +94,6 @@
       </div>
     </footer>
   </main>
+  <script src="/assets/pwa.js" defer></script>
 </body>
 </html>

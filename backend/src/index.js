@@ -2,7 +2,7 @@
 
 const express = require('express');
 const cors = require('cors');
-const { PORT, isAllowedOrigin, NODE_ENV, assertSecureJwt, CASHFREE_ENV } = require('./config');
+const { PORT, isAllowedOrigin, NODE_ENV, assertSecureJwt, CASHFREE_ENV, GOOGLE_MAPS_API_KEY } = require('./config');
 const db = require('./db');
 const authRoutes = require('./routes/auth');
 const clinicRoutes = require('./routes/clinic');
@@ -50,10 +50,18 @@ async function main() {
     ok: true,
     store: db.useMemory() ? 'memory' : 'postgres',
     cashfree: cashfree.cashfreeConfigured() ? CASHFREE_ENV : 'unconfigured',
+    mapsConfigured: !!GOOGLE_MAPS_API_KEY,
     ts: Date.now(),
   });
   app.get(['/healthz', '/api/health', '/readyz'], (_req, res) => {
     res.json(healthPayload());
+  });
+  app.get('/api/config/public', (_req, res) => {
+    res.json({
+      googleMapsApiKey: GOOGLE_MAPS_API_KEY || '',
+      mapsConfigured: !!GOOGLE_MAPS_API_KEY,
+      frontendOrigin: require('./config').FRONTEND_ORIGIN,
+    });
   });
 
   app.get('/', (_req, res) => {

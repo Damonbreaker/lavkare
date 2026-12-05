@@ -284,7 +284,7 @@
         username: '',
         photoDataUrl: '',
         letterhead: {
-          logoDataUrl: '/assets/lavkare-logo.svg',
+          logoDataUrl: '/assets/lavkare-logo.png',
           headerTitle: '',
           credentials: '',
           addressBar: '',
@@ -356,7 +356,13 @@
       const raw = localStorage.getItem(STORE_KEY);
       if (!raw) return;
       const d = JSON.parse(raw);
-      if (d.profile) S.profile = { ...S.profile, ...d.profile, letterhead: { ...S.profile.letterhead, ...(d.profile.letterhead || {}) } };
+      if (d.profile) {
+        S.profile = { ...S.profile, ...d.profile, letterhead: { ...S.profile.letterhead, ...(d.profile.letterhead || {}) } };
+        // Migrate cached letterhead/logo paths to the new brand mark
+        if (String(S.profile.letterhead.logoDataUrl || '').includes('lavkare-logo.svg')) {
+          S.profile.letterhead.logoDataUrl = '/assets/lavkare-logo.png';
+        }
+      }
       if (Array.isArray(d.medicines) && d.medicines.length) S.medicines = d.medicines;
       if (Array.isArray(d.tests) && d.tests.length) S.tests = d.tests;
       if (Array.isArray(d.appointments) && d.appointments.length) S.appointments = d.appointments;
@@ -419,6 +425,11 @@
       S.profile.upiId = u.upiId || S.profile.upiId;
       S.profile.upiQrDataUrl = u.upiQrUrl || S.profile.upiQrDataUrl;
       S.profile.defaultMeetUrl = u.defaultMeetUrl || S.profile.defaultMeetUrl;
+      S.profile.clinicName = u.clinicName || S.profile.clinicName;
+      S.profile.clinicAddress = u.clinicAddress || S.profile.clinicAddress;
+      S.profile.clinicMapsUrl = u.clinicMapsUrl || S.profile.clinicMapsUrl || '';
+      S.profile.clinicLat = u.clinicLat != null ? u.clinicLat : S.profile.clinicLat;
+      S.profile.clinicLng = u.clinicLng != null ? u.clinicLng : S.profile.clinicLng;
       S.profile.isSelfCoordinator = u.isSelfCoordinator !== false;
       S.profile.verificationStatus = u.verificationStatus || S.profile.verificationStatus;
       S.linkedCoordinators = me.coordinators || [];
@@ -460,6 +471,11 @@
         onlineFee: toNum(S.profile.onlineFee, 500),
         inClinicFee: toNum(S.profile.inClinicFee, 400),
         defaultMeetUrl: S.profile.defaultMeetUrl,
+        clinicName: S.profile.clinicName || '',
+        clinicAddress: S.profile.clinicAddress || '',
+        clinicMapsUrl: S.profile.clinicMapsUrl || '',
+        clinicLat: S.profile.clinicLat || '',
+        clinicLng: S.profile.clinicLng || '',
         isSelfCoordinator: !!S.profile.isSelfCoordinator,
         username: S.profile.username,
       });
@@ -470,6 +486,13 @@
         slotCapacity: toNum(S.profile.slotCapacity, 15),
         consultationFees: { online: toNum(S.profile.onlineFee, 500), inClinic: toNum(S.profile.inClinicFee, 400) },
         upi: { id: S.profile.upiId || '', qrCodeDataUrl: S.profile.upiQrDataUrl || '' },
+        clinic: {
+          name: S.profile.clinicName || '',
+          address: S.profile.clinicAddress || '',
+          mapsUrl: S.profile.clinicMapsUrl || '',
+          lat: S.profile.clinicLat || null,
+          lng: S.profile.clinicLng || null,
+        },
       });
     } catch (err) {
       toast(err.message || 'Cloud save failed');
@@ -711,6 +734,15 @@
         </div>
         ${paymentDecisionHTML(a)}
         ${deskControlsHTML(a)}
+        ${a.rescheduleStatus === 'pending' ? `
+        <div class="dk-card" style="margin-top:8px;padding:10px">
+          <div class="dk-fine"><strong>Reschedule request</strong> → ${esc(a.requestedDate || '')} ${esc(fmtTime(a.requestedTime || ''))}
+            · window ${esc(a.rescheduleWindow === 'gte_6h' ? '≥6h (refund if rejected)' : '2–6h (non-refundable if rejected)')}</div>
+          <div class="dk-row" style="margin-top:8px;gap:8px">
+            <button class="dk-btn sm" data-act="reschedule-approve" data-id="${esc(a.id)}">Approve</button>
+            <button class="dk-btn sm secondary" data-act="reschedule-reject" data-id="${esc(a.id)}">Reject</button>
+          </div>
+        </div>` : ''}
         <div class="dk-row" style="flex-wrap:wrap;gap:8px;margin-top:8px">
           ${waForPatient(a, a.meetReleasedAt ? 'meet' : 'checkin')}
         </div>
@@ -812,7 +844,10 @@
           <div class="dk-field"><label>Username</label><input data-field="profile.username" value="${esc(p.username || '')}"></div>
           <div class="dk-field"><label>Mobile Number</label><input data-field="profile.mobile" value="${esc(p.mobile)}"></div>
           <div class="dk-field"><label>Clinic Name</label><input data-field="profile.clinicName" value="${esc(p.clinicName)}"></div>
-          <div class="dk-field" style="grid-column:1/-1"><label>Clinic Address</label><input data-field="profile.clinicAddress" value="${esc(p.clinicAddress)}"></div>
+          <div class="dk-field" style="grid-column:1/-1"><label>Clinic Address</label><input data-field="profile.clinicAddress" value="${esc(p.clinicAddress)}" placeholder="Full street address for Google Maps"></div>
+          <div class="dk-field" style="grid-column:1/-1"><label>Google Maps link (optional)</label><input data-field="profile.clinicMapsUrl" value="${esc(p.clinicMapsUrl || '')}" placeholder="https://maps.google.com/..."></div>
+          <div class="dk-field"><label>Latitude (optional)</label><input data-field="profile.clinicLat" value="${esc(p.clinicLat || '')}"></div>
+          <div class="dk-field"><label>Longitude (optional)</label><input data-field="profile.clinicLng" value="${esc(p.clinicLng || '')}"></div>
           <div class="dk-field"><label>Unique Doctor ID</label><input data-field="profile.doctorId" value="${esc(p.doctorId)}"></div>
           <div class="dk-field"><label>Live Status</label>
             <select data-field="profile.doctorStatus">
@@ -836,7 +871,7 @@
         <p class="dk-eyebrow" style="text-align:center">Live preview</p>
         <div class="dk-lh-preview">
           <div class="lh-top">
-            <img class="lh-logo" src="${esc(lh.logoDataUrl || '/assets/lavkare-logo.svg')}" alt="">
+            <img class="lh-logo" src="${esc(lh.logoDataUrl || '/assets/lavkare-logo.png')}" alt="">
             <div>
               <div class="lh-title">${esc(lh.headerTitle)}</div>
               <div class="lh-cred">${esc(lh.credentials)}</div>
@@ -1044,7 +1079,7 @@
     return `
       <div class="dk-rx-letterhead">
         <div class="lh-top">
-          <img class="lh-logo" src="${esc(lh.logoDataUrl || '/assets/lavkare-logo.svg')}" alt="">
+          <img class="lh-logo" src="${esc(lh.logoDataUrl || '/assets/lavkare-logo.png')}" alt="">
           <div>
             <div style="font-weight:800;color:var(--dk-tint-2)">${esc(lh.headerTitle)}</div>
             <div class="dk-fine">${esc(lh.credentials)}</div>
@@ -1191,7 +1226,7 @@
         <h1 class="dk-h1">Digital Prescription</h1>
         <div class="dk-rx-print" id="dkRxPrint">
           <div style="display:flex;gap:12px;align-items:center;border-bottom:2px solid var(--dk-tint);padding-bottom:10px;margin-bottom:12px">
-            <img src="${esc(lh.logoDataUrl || '/assets/lavkare-logo.svg')}" alt="" style="height:48px;width:auto">
+            <img src="${esc(lh.logoDataUrl || '/assets/lavkare-logo.png')}" alt="" style="height:48px;width:auto">
             <div>
               <div style="font-weight:800;font-size:18px;color:var(--dk-tint-2)">${esc(lh.headerTitle)}</div>
               <div class="dk-fine">${esc(lh.credentials)}</div>
@@ -1252,7 +1287,7 @@
     root.innerHTML = `
       <div class="dk-shell">
         <header class="dk-brandbar">
-          <img src="/assets/lavkare-logo.svg" alt="LavKare">
+          <img src="/assets/lavkare-logo.png" alt="LavKare">
           <span>Doctor · Phase 1</span>
         </header>
         ${inConsult ? renderConsult() : `
@@ -1405,6 +1440,21 @@
           render();
         } catch (err) {
           toast(err.message || 'Decision failed');
+        }
+      })();
+      return;
+    }
+    if (act === 'reschedule-approve' || act === 'reschedule-reject') {
+      const decision = act === 'reschedule-approve' ? 'approved' : 'rejected';
+      (async () => {
+        try {
+          const res = await LavKareAPI.decideReschedule(id, decision);
+          const idx = S.appointments.findIndex((x) => x.id === id);
+          if (idx >= 0 && res.appointment) S.appointments[idx] = res.appointment;
+          toast(decision === 'approved' ? 'Reschedule approved' : 'Reschedule rejected');
+          render();
+        } catch (err) {
+          toast(err.message || 'Reschedule decision failed');
         }
       })();
       return;

@@ -255,6 +255,42 @@ router.patch('/:id', authRequired, requireRoles('doctor', 'coordinator'), async 
   }
 });
 
+/** Patient reschedule request — allowed until 2h before slot */
+router.post('/:id/reschedule-request', authRequired, requireRoles('patient'), async (req, res) => {
+  try {
+    const preferredDate = req.body.preferredDate || req.body.preferred_date || req.body.date;
+    const preferredTime = req.body.preferredTime || req.body.preferred_time || req.body.time;
+    const appointment = await db.requestReschedule(
+      req.params.id,
+      { preferredDate, preferredTime },
+      req.user
+    );
+    res.json({ appointment, message: 'Reschedule request submitted' });
+  } catch (err) {
+    console.error(err);
+    res.status(err.status || 500).json({ error: err.message || 'Reschedule request failed' });
+  }
+});
+
+/** Doctor / coordinator approve or reject reschedule */
+router.post('/:id/reschedule-decision', authRequired, requireRoles('doctor', 'coordinator'), async (req, res) => {
+  try {
+    const raw = await db.getAppointmentRaw(req.params.id);
+    if (!raw) return res.status(404).json({ error: 'Not found' });
+    const ok = await assertDoctorOrCoordAccess(req, raw);
+    if (!ok) return res.status(403).json({ error: 'Forbidden' });
+    const decision = String(req.body.decision || '').toLowerCase();
+    if (!['approved', 'rejected'].includes(decision)) {
+      return res.status(400).json({ error: 'decision must be approved or rejected' });
+    }
+    const appointment = await db.decideReschedule(req.params.id, decision, req.user);
+    res.json({ appointment, message: `Reschedule ${decision}` });
+  } catch (err) {
+    console.error(err);
+    res.status(err.status || 500).json({ error: err.message || 'Reschedule decision failed' });
+  }
+});
+
 /** Staff create (walk-in) — approved doctor or coordinator */
 router.post('/', authRequired, requireRoles('doctor', 'coordinator'), async (req, res) => {
   try {

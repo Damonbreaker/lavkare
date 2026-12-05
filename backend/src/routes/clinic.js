@@ -67,4 +67,22 @@ router.post('/prescriptions', requireRoles('doctor'), requireApprovedDoctor, asy
   }
 });
 
+router.get('/prescriptions/:apptId', requireRoles('patient', 'doctor', 'coordinator'), async (req, res) => {
+  try {
+    const raw = await db.getAppointmentRaw(req.params.apptId);
+    if (!raw) return res.status(404).json({ error: 'Appointment not found' });
+    if (req.user.role === 'patient' && (raw.patient_user_id || raw.patientUserId) !== req.user.id) {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
+    if (req.user.role === 'doctor' && (raw.doctor_user_id || raw.doctorUserId) !== req.user.id) {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
+    const prescription = await db.getLatestPrescriptionForAppointment(req.params.apptId);
+    res.json({ prescription });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Failed to load prescription' });
+  }
+});
+
 module.exports = router;

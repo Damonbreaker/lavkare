@@ -130,6 +130,24 @@
     doctorEarnings() {
       return this.request('/api/doctors/me/earnings');
     },
+    requestReschedule(id, preferredDate, preferredTime) {
+      return this.request('/api/appointments/' + encodeURIComponent(id) + '/reschedule-request', {
+        method: 'POST',
+        body: { preferredDate, preferredTime },
+      });
+    },
+    decideReschedule(id, decision) {
+      return this.request('/api/appointments/' + encodeURIComponent(id) + '/reschedule-decision', {
+        method: 'POST',
+        body: { decision },
+      });
+    },
+    getPrescription(apptId) {
+      return this.request('/api/clinic/prescriptions/' + encodeURIComponent(apptId));
+    },
+    publicConfig() {
+      return this.request('/api/config/public');
+    },
     getUpi(id) {
       return this.request('/api/appointments/' + encodeURIComponent(id) + '/upi');
     },
