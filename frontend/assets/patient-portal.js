@@ -247,7 +247,7 @@
         </label>
         <label class="pt-check" style="margin-top:10px">
           <input type="checkbox" id="bkHonestyConsent" ${S.book.honestyConsent ? 'checked' : ''}>
-          <span><strong>Payment Declaration:</strong> I will complete payment of the shown consultation fee via Cashfree’s secure checkout. I understand refunds follow LavKare’s <a href="/refund" target="_blank" rel="noopener">Refund &amp; Cancellation Policy</a>.</span>
+          <span><strong>Payment Declaration:</strong> I will complete payment via Cashfree’s secure checkout. I understand I must cancel ≥ <strong>6 hours</strong> before the slot for a full refund; late cancels / no-shows are non-refundable; doctor cancel / no-join triggers a <strong>100% automatic refund</strong> in 7–10 working days (<a href="/refund" target="_blank" rel="noopener">Refund Policy</a>).</span>
         </label>
         <button class="pt-btn" style="margin-top:14px" data-act="confirm-book" ${!(S.book.teleConsent && S.book.honestyConsent && d) ? 'disabled' : ''}>Confirm &amp; Pay Now</button>
       </div>`;

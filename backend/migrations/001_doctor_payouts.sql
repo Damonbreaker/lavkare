@@ -22,8 +22,10 @@ CREATE INDEX IF NOT EXISTS doctor_payouts_doctor_status_idx
   ON doctor_payouts (doctor_id, status);
 
 ALTER TABLE appointments ADD COLUMN IF NOT EXISTS cashfree_order_id TEXT;
+ALTER TABLE appointments ADD COLUMN IF NOT EXISTS cashfree_order_note TEXT DEFAULT '';
 ALTER TABLE appointments ADD COLUMN IF NOT EXISTS cf_payment_id TEXT DEFAULT '';
 ALTER TABLE appointments ADD COLUMN IF NOT EXISTS payment_provider TEXT DEFAULT '';
+ALTER TABLE doctor_payouts ADD COLUMN IF NOT EXISTS cashfree_order_note TEXT DEFAULT '';
 
 CREATE INDEX IF NOT EXISTS appointments_cashfree_order_idx
   ON appointments (cashfree_order_id)

@@ -1,7 +1,7 @@
 /* LavKare PWA — shell cache + Web Push
- * v6: network-first HTML; Cashfree payment-status + payouts UI.
+ * v7: network-first HTML; Cashfree order tags + refund policy 6h rule.
  */
-const CACHE = 'lavkare-shell-v6';
+const CACHE = 'lavkare-shell-v7';
 const PRECACHE = [
   '/assets/legal.css',
   '/assets/landing.css',

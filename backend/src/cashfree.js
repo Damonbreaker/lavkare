@@ -70,6 +70,8 @@ async function createOrder({
   customerEmail,
   customerPhone,
   returnUrl,
+  orderNote,
+  orderTags,
 }) {
   if (!cashfreeConfigured()) {
     const err = new Error('Cashfree is not configured (CASHFREE_APP_ID / CASHFREE_SECRET_KEY)');
@@ -91,6 +93,16 @@ async function createOrder({
         || `${FRONTEND_ORIGIN}/payment-status?order_id={order_id}`,
     },
   };
+  if (orderNote) {
+    body.order_note = String(orderNote).slice(0, 250);
+  }
+  if (orderTags && typeof orderTags === 'object') {
+    const tags = {};
+    for (const [k, v] of Object.entries(orderTags).slice(0, 10)) {
+      tags[String(k).slice(0, 50)] = String(v == null ? '' : v).slice(0, 255);
+    }
+    body.order_tags = tags;
+  }
   const res = await fetch(`${cashfreeBaseUrl()}/orders`, {
     method: 'POST',
     headers: cashfreeHeaders(),

@@ -251,12 +251,14 @@ async function migrate() {
     ['delay_note', "TEXT DEFAULT ''"],
     ['meet_released_at', 'TIMESTAMPTZ'],
     ['cashfree_order_id', 'TEXT'],
+    ['cashfree_order_note', "TEXT DEFAULT ''"],
     ['cf_payment_id', "TEXT DEFAULT ''"],
     ['payment_provider', "TEXT DEFAULT ''"],
   ];
   for (const [col, typ] of apptCols) {
     await query(`ALTER TABLE appointments ADD COLUMN IF NOT EXISTS ${col} ${typ}`);
   }
+  await query(`ALTER TABLE doctor_payouts ADD COLUMN IF NOT EXISTS cashfree_order_note TEXT DEFAULT ''`);
   await query(`CREATE INDEX IF NOT EXISTS appointments_cashfree_order_idx ON appointments (cashfree_order_id) WHERE cashfree_order_id IS NOT NULL`);
   await query(`CREATE INDEX IF NOT EXISTS doctor_payouts_doctor_status_idx ON doctor_payouts (doctor_id, status)`);
   // Migrate checked_in_at from TEXT → TIMESTAMPTZ if needed (best-effort)
@@ -382,6 +384,7 @@ function mapApptRow(r, opts = {}) {
     labs: r.labs || [],
     reportNote: r.report_note || '',
     cashfreeOrderId: r.cashfree_order_id || '',
+    cashfreeOrderNote: r.cashfree_order_note || '',
     cfPaymentId: r.cf_payment_id || '',
     paymentProvider: r.payment_provider || '',
   };
@@ -1527,19 +1530,22 @@ async function findAppointmentByCashfreeOrderId(orderId) {
   return res.rows[0] || null;
 }
 
-async function setCashfreeOrderId(appointmentId, orderId) {
+async function setCashfreeOrderId(appointmentId, orderId, orderNote) {
+  const note = String(orderNote || '').slice(0, 250);
   if (usingMemory) {
     const a = mem.appointments.find((x) => x.id === appointmentId);
     if (a) {
       a.cashfree_order_id = orderId;
       a.cashfreeOrderId = orderId;
+      a.cashfree_order_note = note;
+      a.cashfreeOrderNote = note;
       a.payment_provider = 'cashfree';
     }
     return a;
   }
   await query(
-    `UPDATE appointments SET cashfree_order_id=$2, payment_provider='cashfree', updated_at=NOW() WHERE id=$1`,
-    [appointmentId, orderId]
+    `UPDATE appointments SET cashfree_order_id=$2, cashfree_order_note=$3, payment_provider='cashfree', updated_at=NOW() WHERE id=$1`,
+    [appointmentId, orderId, note]
   );
   return getAppointmentRaw(appointmentId);
 }
@@ -1595,6 +1601,7 @@ async function settleCashfreePayment({
       a.meet_released_at = meetReleasedAt;
       a.meetReleasedAt = meetReleasedAt;
     }
+    const orderNoteMem = raw.cashfree_order_note || raw.cashfreeOrderNote || '';
     if (!mem.doctor_payouts.find((p) => p.appointment_id === id)) {
       mem.doctor_payouts.push({
         id: uid('payout'),
@@ -1607,12 +1614,14 @@ async function settleCashfreePayment({
         payout_utr: '',
         paid_at: null,
         cf_payment_id: cfPaymentId || '',
-        cashfree_order_id: orderId || '',
+        cashfree_order_id: orderId || raw.cashfree_order_id || '',
+        cashfree_order_note: orderNoteMem,
         created_at: new Date().toISOString(),
         updated_at: new Date().toISOString(),
       });
     }
   } else {
+    const orderNotePg = raw.cashfree_order_note || '';
     await query(
       `UPDATE appointments SET
          payment_status='verified',
@@ -1630,10 +1639,20 @@ async function settleCashfreePayment({
     await query(
       `INSERT INTO doctor_payouts (
          id, appointment_id, doctor_id, gross_amount, platform_fee, doctor_net_amount,
-         status, cf_payment_id, cashfree_order_id
-       ) VALUES ($1,$2,$3,$4,$5,$6,'pending',$7,$8)
+         status, cf_payment_id, cashfree_order_id, cashfree_order_note
+       ) VALUES ($1,$2,$3,$4,$5,$6,'pending',$7,$8,$9)
        ON CONFLICT (appointment_id) DO NOTHING`,
-      [uid('payout'), id, doctorId, gross, platformFee, net, cfPaymentId || '', orderId || '']
+      [
+        uid('payout'),
+        id,
+        doctorId,
+        gross,
+        platformFee,
+        net,
+        cfPaymentId || '',
+        orderId || raw.cashfree_order_id || '',
+        orderNotePg,
+      ]
     );
   }
 
@@ -1650,11 +1669,18 @@ async function settleCashfreePayment({
   return getAppointment(id, 'patient');
 }
 
+function buildPayoutOrderNote(doctorName, doctorId, appointmentId, patientName, storedNote) {
+  if (storedNote) return String(storedNote).slice(0, 250);
+  return `Doctor: ${doctorName || 'Doctor'} (ID: ${doctorId || ''}) | Appt #${appointmentId || ''} | Patient: ${patientName || 'Patient'}`.slice(0, 250);
+}
+
 async function listPayoutsGrouped() {
   if (usingMemory) {
     const byDoctor = new Map();
     for (const p of mem.doctor_payouts) {
       const doc = await findUserById(p.doctor_id);
+      const appt = mem.appointments.find((a) => a.id === p.appointment_id) || {};
+      const patient = appt.patient_user_id ? await findUserById(appt.patient_user_id) : null;
       if (!byDoctor.has(p.doctor_id)) {
         byDoctor.set(p.doctor_id, {
           doctorId: p.doctor_id,
@@ -1671,6 +1697,14 @@ async function listPayoutsGrouped() {
         });
       }
       const g = byDoctor.get(p.doctor_id);
+      const cashfreeOrderId = p.cashfree_order_id || appt.cashfree_order_id || '';
+      const orderNote = buildPayoutOrderNote(
+        doc?.name,
+        p.doctor_id,
+        p.appointment_id,
+        patient?.name || appt.patient_name || appt.patientName,
+        p.cashfree_order_note || appt.cashfree_order_note
+      );
       const item = {
         id: p.id,
         appointmentId: p.appointment_id,
@@ -1680,7 +1714,8 @@ async function listPayoutsGrouped() {
         status: p.status,
         payoutUtr: p.payout_utr || '',
         paidAt: p.paid_at || null,
-        cashfreeOrderId: p.cashfree_order_id || '',
+        cashfreeOrderId,
+        orderNote,
         cfPaymentId: p.cf_payment_id || '',
         createdAt: p.created_at,
       };
@@ -1700,9 +1735,17 @@ async function listPayoutsGrouped() {
   }
 
   const res = await query(
-    `SELECT p.*, u.name AS doctor_name, u.upi_id
+    `SELECT p.*,
+            u.name AS doctor_name,
+            u.upi_id,
+            a.cashfree_order_id AS appt_cashfree_order_id,
+            a.cashfree_order_note AS appt_cashfree_order_note,
+            a.patient_name,
+            pu.name AS patient_user_name
      FROM doctor_payouts p
      LEFT JOIN users u ON u.id = p.doctor_id
+     LEFT JOIN appointments a ON a.id = p.appointment_id
+     LEFT JOIN users pu ON pu.id = a.patient_user_id
      ORDER BY p.created_at DESC`
   );
   const byDoctor = new Map();
@@ -1723,6 +1766,14 @@ async function listPayoutsGrouped() {
       });
     }
     const g = byDoctor.get(row.doctor_id);
+    const cashfreeOrderId = row.cashfree_order_id || row.appt_cashfree_order_id || '';
+    const orderNote = buildPayoutOrderNote(
+      row.doctor_name,
+      row.doctor_id,
+      row.appointment_id,
+      row.patient_user_name || row.patient_name,
+      row.cashfree_order_note || row.appt_cashfree_order_note
+    );
     const item = {
       id: row.id,
       appointmentId: row.appointment_id,
@@ -1732,7 +1783,8 @@ async function listPayoutsGrouped() {
       status: row.status,
       payoutUtr: row.payout_utr || '',
       paidAt: row.paid_at || null,
-      cashfreeOrderId: row.cashfree_order_id || '',
+      cashfreeOrderId,
+      orderNote,
       cfPaymentId: row.cf_payment_id || '',
       createdAt: row.created_at,
     };

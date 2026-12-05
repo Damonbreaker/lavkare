@@ -14,12 +14,28 @@ const createLimiter = createRateLimiter({
   keyFn: (req) => `cf-create:${req.user?.id || req.ip || 'anon'}`,
 });
 
-function makeOrderId(appointment) {
-  const ref = (appointment.booking_ref || appointment.bookingRef || appointment.id || 'LK')
-    .toString()
-    .replace(/[^a-zA-Z0-9_-]/g, '')
-    .slice(0, 24);
-  return `${ref}-${Date.now()}`.slice(0, 45);
+function sanitizeIdPart(value, maxLen) {
+  return String(value || '')
+    .replace(/[^a-zA-Z0-9]/g, '')
+    .slice(0, maxLen || 12);
+}
+
+/** Visible doctor + appointment IDs in Cashfree Transactions (<= 50 chars). */
+function makeOrderId(doctorId, appointmentId) {
+  const doc = sanitizeIdPart(doctorId, 10);
+  const apt = sanitizeIdPart(appointmentId, 12);
+  const ts = String(Date.now());
+  let id = `LK_DOC${doc}_APT${apt}_${ts}`;
+  if (id.length > 50) {
+    const budget = 50 - (`LK_DOC${doc}_APT${apt}_`).length;
+    id = `LK_DOC${doc}_APT${apt}_${ts.slice(-Math.max(budget, 6))}`;
+  }
+  return id.slice(0, 50);
+}
+
+function buildOrderNote(doctor, appointmentId, patient) {
+  const note = `Doctor: ${doctor?.name || 'Doctor'} (ID: ${doctor?.id || ''}) | Appt #${appointmentId} | Patient: ${patient?.name || 'Patient'}`;
+  return note.slice(0, 250);
 }
 
 /** POST /api/payments/cashfree/create-order */
@@ -42,8 +58,19 @@ router.post('/cashfree/create-order', authRequired, requireRoles('patient'), cre
     const amount = Number(raw.fee_amount != null ? raw.fee_amount : raw.feeAmount) || 0;
     if (amount <= 0) return res.status(400).json({ error: 'Invalid consultation fee on appointment' });
 
+    const doctorId = raw.doctor_user_id || raw.doctorUserId;
+    const doctor = doctorId ? await db.findUserById(doctorId) : null;
+    if (!doctor) return res.status(400).json({ error: 'Doctor not found for appointment' });
+
     const patient = await db.findUserById(req.user.id);
-    const orderId = makeOrderId(raw);
+    const orderId = makeOrderId(doctor.id, appointmentId);
+    const orderNote = buildOrderNote(doctor, appointmentId, patient);
+    const orderTags = {
+      doctor_id: String(doctor.id),
+      doctor_name: String(doctor.name || 'Doctor').slice(0, 60),
+      appointment_id: String(appointmentId),
+      patient_id: String(patient?.id || req.user.id),
+    };
     const returnUrl = `${FRONTEND_ORIGIN}/payment-status?order_id={order_id}`;
 
     const cfOrder = await cashfree.createOrder({
@@ -54,9 +81,11 @@ router.post('/cashfree/create-order', authRequired, requireRoles('patient'), cre
       customerEmail: patient?.email || req.user.email,
       customerPhone: patient?.phone || '9999999999',
       returnUrl,
+      orderNote,
+      orderTags,
     });
 
-    await db.setCashfreeOrderId(appointmentId, orderId);
+    await db.setCashfreeOrderId(appointmentId, orderId, orderNote);
 
     const paymentSessionId = cfOrder.payment_session_id || cfOrder.paymentSessionId;
     if (!paymentSessionId) {
@@ -68,6 +97,7 @@ router.post('/cashfree/create-order', authRequired, requireRoles('patient'), cre
       payment_session_id: paymentSessionId,
       order_amount: amount,
       order_currency: 'INR',
+      order_note: orderNote,
       appointmentId,
       mode: CASHFREE_ENV === 'PRODUCTION' ? 'production' : 'sandbox',
     });
