@@ -5,8 +5,19 @@ const db = require('../db');
 const push = require('../push');
 const { POLICY_VERSION } = require('../config');
 const { authRequired, requireRoles, requireApprovedDoctor, clientMeta } = require('../middleware/auth');
+const { createRateLimiter } = require('../middleware/rateLimit');
 
 const router = express.Router();
+const bookLimiter = createRateLimiter({
+  windowMs: 60_000,
+  max: 15,
+  keyFn: (req) => `book:${req.user?.id || req.ip || 'anon'}`,
+});
+const payLimiter = createRateLimiter({
+  windowMs: 60_000,
+  max: 20,
+  keyFn: (req) => `pay:${req.user?.id || req.ip || 'anon'}`,
+});
 
 async function checkInNotifyTargets(doctorUserId) {
   const targets = new Set();
@@ -76,7 +87,7 @@ router.get('/:id', authRequired, async (req, res) => {
 });
 
 /** Patient books → pending_payment + UPI intent payload */
-router.post('/book', authRequired, requireRoles('patient'), async (req, res) => {
+router.post('/book', authRequired, requireRoles('patient'), bookLimiter, async (req, res) => {
   try {
     const body = req.body || {};
     if (!body.doctorUserId || !body.date || !body.time) {
@@ -105,7 +116,7 @@ router.post('/book', authRequired, requireRoles('patient'), async (req, res) => 
 });
 
 /** Patient submits UTR (+ optional screenshot / refund UPI) */
-router.post('/:id/payment', authRequired, requireRoles('patient'), async (req, res) => {
+router.post('/:id/payment', authRequired, requireRoles('patient'), payLimiter, async (req, res) => {
   try {
     const a = await db.submitPayment(req.params.id, req.body || {}, req.user);
     if (!a) return res.status(404).json({ error: 'Not found' });
@@ -230,8 +241,13 @@ router.patch('/:id', authRequired, requireRoles('doctor', 'coordinator'), async 
     if (!raw) return res.status(404).json({ error: 'Not found' });
     const ok = await assertDoctorOrCoordAccess(req, raw);
     if (!ok) return res.status(403).json({ error: 'Forbidden' });
-    // Never let clients force-reveal meet via patch for patients — staff can set meetLink
-    const a = await db.patchAppointment(req.params.id, req.body || {}, req.user);
+    // Meet reveal only via POST /:id/release-meet (enforces verified payment)
+    const body = { ...(req.body || {}) };
+    delete body.meetLink;
+    delete body.meetReleasedAt;
+    delete body.meet_link;
+    delete body.meet_released_at;
+    const a = await db.patchAppointment(req.params.id, body, req.user);
     res.json(a);
   } catch (err) {
     console.error(err);

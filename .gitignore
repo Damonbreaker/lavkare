@@ -21,6 +21,7 @@ node_modules/
 LavKare-netlify-deploy.zip
 .netlify-auth-token
 .netlify/
+.wrangler/
 
 # GCP / local
 *.pem

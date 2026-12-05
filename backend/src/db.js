@@ -319,8 +319,14 @@ function mapApptRow(r, opts = {}) {
     ? r.date.slice(0, 10)
     : r.date?.toISOString?.().slice(0, 10) || r.date;
 
-  const dataExtra = r.data || {};
+  const dataExtra = (r.data && typeof r.data === 'object') ? { ...r.data } : {};
+  // Never let JSONB override gated Meet fields
+  delete dataExtra.meetLink;
+  delete dataExtra.meetReleasedAt;
+  delete dataExtra.meetAvailable;
+  delete dataExtra.paymentStatus;
   return {
+    ...dataExtra,
     id: r.id,
     patientUserId: r.patient_user_id || null,
     doctorUserId: r.doctor_user_id || null,
@@ -352,7 +358,6 @@ function mapApptRow(r, opts = {}) {
     hasReports: !!r.has_reports,
     labs: r.labs || [],
     reportNote: r.report_note || '',
-    ...(r.data || {}),
   };
 }
 
@@ -599,8 +604,9 @@ async function createUser(input) {
     err.status = 400;
     throw err;
   }
-  if (!['patient', 'doctor', 'coordinator'].includes(role)) {
-    const err = new Error('Invalid role');
+  // Public self-signup is patient/doctor only. Coordinators are seeded or provisioned offline.
+  if (!['patient', 'doctor'].includes(role)) {
+    const err = new Error('Invalid role — public registration allows patient or doctor only');
     err.status = 400;
     throw err;
   }

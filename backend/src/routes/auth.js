@@ -6,8 +6,14 @@ const jwt = require('jsonwebtoken');
 const { JWT_SECRET, JWT_EXPIRES, POLICY_VERSION } = require('../config');
 const db = require('../db');
 const { authRequired, clientMeta } = require('../middleware/auth');
+const { createRateLimiter } = require('../middleware/rateLimit');
 
 const router = express.Router();
+const authLimiter = createRateLimiter({
+  windowMs: 60_000,
+  max: 20,
+  keyFn: (req) => `auth:${req.ip || ''}:${String(req.body?.email || '').toLowerCase()}`,
+});
 
 function signUser(user) {
   return jwt.sign(
@@ -24,14 +30,29 @@ function signUser(user) {
   );
 }
 
-router.post('/register', async (req, res) => {
+router.post('/register', authLimiter, async (req, res) => {
   try {
     const body = req.body || {};
+    const role = String(body.role || 'patient');
+    if (role === 'coordinator') {
+      return res.status(403).json({
+        error: 'Coordinator accounts cannot be self-registered. Ask an existing coordinator/admin to provision access.',
+      });
+    }
+    if (!['patient', 'doctor'].includes(role)) {
+      return res.status(400).json({ error: 'Role must be patient or doctor' });
+    }
+    const privacyOk = !!(body.privacyConsent || body.termsAccepted || body.dpdpConsent);
+    if (!privacyOk) {
+      return res.status(400).json({
+        error: 'You must accept the Privacy Policy and Terms (DPDP consent) to create an account',
+      });
+    }
     const user = await db.createUser({
       email: body.email,
       password: body.password,
       name: body.name,
-      role: body.role || 'patient',
+      role,
       username: body.username,
       phone: body.phone,
       qualification: body.qualification,
@@ -39,6 +60,16 @@ router.post('/register', async (req, res) => {
       registrationNumber: body.registrationNumber,
       registrationCouncil: body.registrationCouncil,
       registrationYear: body.registrationYear,
+    });
+    const meta = clientMeta(req);
+    await db.createConsent({
+      userId: user.id,
+      role: user.role,
+      appointmentId: null,
+      consentType: 'dpdp_privacy',
+      policyVersion: body.policyVersion || POLICY_VERSION,
+      ip: meta.ip,
+      userAgent: meta.userAgent,
     });
     await db.audit({ id: user.id, role: user.role }, 'auth.register', { email: user.email });
     const token = signUser(user);
@@ -58,7 +89,7 @@ router.post('/register', async (req, res) => {
   }
 });
 
-router.post('/login', async (req, res) => {
+router.post('/login', authLimiter, async (req, res) => {
   try {
     const email = String(req.body.email || '').trim().toLowerCase();
     const password = String(req.body.password || '');

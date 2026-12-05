@@ -158,7 +158,7 @@ if [[ "$MAP_OK" -eq 1 ]]; then
     echo "In plain English:"
     echo "  1. Open Cloudflare DNS for lavkare.in"
     echo "  2. Add the CNAME (or A/AAAA) record(s) printed above for host \"api\""
-    echo "  3. Wait a few minutes, then open: https://${DOMAIN}/healthz"
+    echo "  3. Wait a few minutes, then open: https://${DOMAIN}/api/health"
   else
     echo "In plain English:"
     echo "  1. Open Cloudflare → DNS → lavkare.in"
@@ -167,7 +167,7 @@ if [[ "$MAP_OK" -eq 1 ]]; then
     echo "       Target: ghs.googlehosted.com"
     echo "       Proxy:  DNS only (grey cloud) while Google verifies the domain"
     echo "  3. After Google shows the mapping as Active, you can turn the orange cloud on if desired"
-    echo "  4. Test:  curl https://${DOMAIN}/healthz"
+    echo "  4. Test:  curl https://${DOMAIN}/api/health"
   fi
 else
   echo "DNS (fallback — mapping not created automatically):"
@@ -176,7 +176,7 @@ fi
 
 echo ""
 echo "Secrets file (keep private): ${SECRETS_FILE}"
-echo "Demo login: doctor@lavkare.in / demo123"
+echo "Coordinator login: coordinator@lavkare.in / demo123"
 echo "Smoke:"
-echo "  curl ${RUN_URL:-https://${DOMAIN}}/healthz"
+echo "  curl ${RUN_URL:-https://${DOMAIN}}/api/health"
 echo "============================================================"

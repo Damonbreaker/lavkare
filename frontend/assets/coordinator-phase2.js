@@ -26,7 +26,7 @@
     pendingDoctors: [],
     linkedDoctors: [],
     shared: {
-      doctorName: 'Dr. Ananya Mehra',
+      doctorName: '',
       doctorId: 'LK-DOC-8492',
       doctorStatus: 'available',
       slotCapacity: 15,

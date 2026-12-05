@@ -35,15 +35,21 @@ async function main() {
     })
   );
 
-  app.get('/healthz', (_req, res) => {
-    res.json({ ok: true, store: db.useMemory() ? 'memory' : 'postgres', ts: Date.now() });
+  const healthPayload = () => ({
+    ok: true,
+    store: db.useMemory() ? 'memory' : 'postgres',
+    ts: Date.now(),
+  });
+  // /api/health is the preferred probe (some corp proxies block bare /healthz)
+  app.get(['/healthz', '/api/health', '/readyz'], (_req, res) => {
+    res.json(healthPayload());
   });
 
   app.get('/', (_req, res) => {
     res.json({
       service: 'lavkare-api',
       docs: 'POST /api/auth/login then use Bearer JWT on /api/*',
-      health: '/healthz',
+      health: '/api/health',
       routes: [
         '/api/auth/login',
         '/api/auth/me',

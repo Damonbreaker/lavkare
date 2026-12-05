@@ -28,11 +28,11 @@
       <div>Grievance Officer: ${esc(ENTITY.officer)} · <a href="tel:+917905104118">${esc(ENTITY.phone)}</a> · <a href="mailto:${esc(ENTITY.email)}">${esc(ENTITY.email)}</a></div>
       <div>${esc(ENTITY.sla)}</div>
       <div style="margin-top:6px">
-        <a href="/privacy.html">Privacy</a> ·
-        <a href="/terms.html">Terms</a> ·
-        <a href="/disclaimer.html">Disclaimer</a> ·
-        <a href="/refund.html">Refunds</a> ·
-        <a href="/contact.html">Contact / Grievance</a>
+        <a href="/privacy">Privacy</a> ·
+        <a href="/terms">Terms</a> ·
+        <a href="/disclaimer">Disclaimer</a> ·
+        <a href="/refund">Refunds</a> ·
+        <a href="/contact">Contact / Grievance</a>
       </div>
     </footer>`;
   }

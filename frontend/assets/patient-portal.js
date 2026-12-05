@@ -45,8 +45,20 @@
     const [cls, label] = map[a.paymentStatus] || ['', a.paymentStatus];
     return `<span class="pt-pill ${cls}">${esc(label)} · ₹${esc(a.feeAmount || 0)}</span>`;
   }
-  function qrUrl(data) {
-    return 'https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=' + encodeURIComponent(data || '');
+  function qrUrl(data, doctorQr) {
+    // Prefer doctor-uploaded QR (stays on-platform). Fallback: UPI intent deep-link poster, not a third-party QR host.
+    if (doctorQr) return doctorQr;
+    // Encode a simple SVG placeholder pointing users to copy UPI / open intent — avoids leaking UPI strings to qrserver.com
+    const label = encodeURIComponent(String(data || 'UPI').slice(0, 48));
+    return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(
+      `<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200" viewBox="0 0 200 200">
+        <rect width="200" height="200" fill="#F1F5F7"/>
+        <rect x="16" y="16" width="168" height="168" rx="12" fill="#fff" stroke="#0B6E79" stroke-width="2"/>
+        <text x="100" y="88" text-anchor="middle" font-family="system-ui,sans-serif" font-size="13" fill="#0F172A">Scan via your UPI app</text>
+        <text x="100" y="112" text-anchor="middle" font-family="system-ui,sans-serif" font-size="11" fill="#0B6E79">${label.replace(/[<>&]/g, '')}</text>
+        <text x="100" y="140" text-anchor="middle" font-family="system-ui,sans-serif" font-size="10" fill="#64748B">or tap Pay with UPI below</text>
+      </svg>`
+    );
   }
   function canCheckIn(a) {
     if (a.paymentStatus !== 'verified' || !['confirmed', 'checked_in'].includes(a.status)) return false;
@@ -230,7 +242,7 @@
         </div>
         <label class="pt-check" style="margin-top:10px">
           <input type="checkbox" id="bkTeleConsent" ${S.book.teleConsent ? 'checked' : ''}>
-          <span>I consent to teleconsultation / OPD under India’s Telemedicine Practice Guidelines and DPDP Act with ${esc(d?.name || 'the doctor')}. I understand this is not for emergencies (call 112/108). I accept the <a href="/privacy.html" target="_blank">Privacy Policy</a>, <a href="/terms.html" target="_blank">Terms</a>, and <a href="/disclaimer.html" target="_blank">Disclaimer</a>.</span>
+          <span>I consent to teleconsultation / OPD under India’s Telemedicine Practice Guidelines and DPDP Act with ${esc(d?.name || 'the doctor')}. I understand this is not for emergencies (call 112/108). I accept the <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a>, <a href="/terms" target="_blank" rel="noopener">Terms</a>, and <a href="/disclaimer" target="_blank" rel="noopener">Disclaimer</a>.</span>
         </label>
         <label class="pt-check" style="margin-top:10px">
           <input type="checkbox" id="bkHonestyConsent" ${S.book.honestyConsent ? 'checked' : ''}>
@@ -244,7 +256,7 @@
     const p = S.pay;
     if (!p) return `<div class="pt-empty">Nothing to pay.</div>`;
     const intent = p.upiIntent || '';
-    const qr = p.upiQrUrl || (intent ? qrUrl(intent) : '');
+    const qr = p.upiQrUrl || (intent ? qrUrl(p.upiId || intent, p.upiQrUrl) : '');
     return `
       <h1 class="pt-h1">UPI payment</h1>
       <p class="pt-sub">Pay ₹${esc(p.amount)} to ${esc(p.payeeName)} · Ref <strong>${esc(p.bookingRef)}</strong></p>
