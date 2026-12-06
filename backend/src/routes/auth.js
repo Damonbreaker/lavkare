@@ -325,7 +325,7 @@ router.get('/me', authRequired, async (req, res) => {
     const user = await db.findUserById(req.user.id);
     if (!user) return res.status(404).json({ error: 'Not found' });
     const payload = {
-      user: db.publicUser(user),
+      user: db.publicUser(user, { revealPayout: true }),
       policyVersion: POLICY_VERSION,
       needsDoctorDeclaration: false,
     };

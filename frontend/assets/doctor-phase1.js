@@ -279,8 +279,16 @@
         doctorStatus: 'available',
         onlineFee: 500,
         inClinicFee: 400,
+        clinicFee: 400,
         upiId: '',
         upiQrDataUrl: '',
+        payoutMethod: 'upi',
+        accountHolderName: '',
+        bankAccountNumber: '',
+        ifscCode: '',
+        panNumber: '',
+        payoutReady: false,
+        feeReady: true,
         slotCapacity: 15,
         isSelfCoordinator: true,
         coordinatorUsername: '',
@@ -440,8 +448,16 @@
       S.profile.registrationCouncil = u.registrationCouncil || S.profile.registrationCouncil;
       S.profile.mobile = u.phone || S.profile.mobile;
       S.profile.onlineFee = u.onlineFee != null ? u.onlineFee : S.profile.onlineFee;
-      S.profile.inClinicFee = u.inClinicFee != null ? u.inClinicFee : S.profile.inClinicFee;
+      S.profile.inClinicFee = u.inClinicFee != null ? u.inClinicFee : (u.clinicFee != null ? u.clinicFee : S.profile.inClinicFee);
+      S.profile.clinicFee = S.profile.inClinicFee;
       S.profile.upiId = u.upiId || S.profile.upiId;
+      S.profile.payoutMethod = u.payoutMethod || S.profile.payoutMethod || 'upi';
+      S.profile.accountHolderName = u.accountHolderName != null ? u.accountHolderName : S.profile.accountHolderName;
+      S.profile.bankAccountNumber = u.bankAccountNumber != null ? u.bankAccountNumber : S.profile.bankAccountNumber;
+      S.profile.ifscCode = u.ifscCode != null ? u.ifscCode : S.profile.ifscCode;
+      S.profile.panNumber = u.panNumber != null ? u.panNumber : S.profile.panNumber;
+      S.profile.payoutReady = !!u.payoutReady;
+      S.profile.feeReady = u.feeReady != null ? !!u.feeReady : Number(S.profile.onlineFee) > 0;
       S.profile.upiQrDataUrl = u.upiQrUrl || S.profile.upiQrDataUrl;
       S.profile.defaultMeetUrl = u.defaultMeetUrl || S.profile.defaultMeetUrl;
       S.profile.clinicName = u.clinicName || S.profile.clinicName;
@@ -520,6 +536,12 @@
         upiQrUrl: S.profile.upiQrDataUrl,
         onlineFee: toNum(S.profile.onlineFee, 500),
         inClinicFee: toNum(S.profile.inClinicFee, 400),
+        clinicFee: toNum(S.profile.inClinicFee, 400),
+        payoutMethod: S.profile.payoutMethod === 'bank' ? 'bank' : 'upi',
+        accountHolderName: S.profile.accountHolderName || '',
+        bankAccountNumber: S.profile.bankAccountNumber || '',
+        ifscCode: S.profile.ifscCode || '',
+        panNumber: S.profile.panNumber || '',
         defaultMeetUrl: S.profile.defaultMeetUrl,
         clinicName: S.profile.clinicName || '',
         clinicAddress: S.profile.clinicAddress || '',
@@ -699,25 +721,91 @@
   }
 
   /* —— Views —— */
-  function earningsCardHTML() {
+  function payoutSetupMissing() {
+    const p = S.profile;
+    const feeMissing = !(Number(p.onlineFee) > 0);
+    const method = p.payoutMethod === 'bank' ? 'bank' : 'upi';
+    const payoutMissing = method === 'bank'
+      ? !(p.accountHolderName && p.bankAccountNumber && p.ifscCode)
+      : !(p.upiId && String(p.upiId).includes('@'));
+    return { feeMissing, payoutMissing, method };
+  }
+
+  function setupWarningHTML() {
+    const { feeMissing, payoutMissing } = payoutSetupMissing();
+    if (!feeMissing && !payoutMissing) return '';
+    const bits = [];
+    if (feeMissing) bits.push('OPD / online consultation fee');
+    if (payoutMissing) bits.push('Bank / UPI payout destination');
+    return `
+      <div class="dk-card" style="border-color:rgba(180,83,9,.4);background:rgba(180,83,9,.1);margin-top:12px">
+        <strong>Action needed before earnings can be paid out</strong>
+        <p class="dk-fine" style="margin:6px 0 10px">Missing: ${esc(bits.join(' · '))}. Patients cannot book until your online fee is set; settlements need your payout account.</p>
+        <button class="dk-btn sm" data-act="tab" data-v="profile">Complete fee &amp; payout settings</button>
+      </div>`;
+  }
+
+  function inr(n) {
+    return `₹${Number(n || 0).toLocaleString('en-IN')}`;
+  }
+
+  function payoutStatusLabel(status) {
+    const s = String(status || '').toLowerCase();
+    if (s === 'paid' || s === 'settled') return 'Settled';
+    if (s === 'processing') return 'Processing';
+    if (s === 'refunded') return 'Refunded';
+    if (s === 'not_applicable') return 'N/A';
+    return 'Pending';
+  }
+
+  function earningsCardHTML(compact) {
     const e = S.earnings || {};
     const pending = Number(e.pendingNet || 0);
     const settled = Number(e.settledNet || 0);
-    const recent = (e.items || []).slice(0, 5);
+    const total = Number(e.totalEarned != null ? e.totalEarned : pending + settled);
+    const recent = compact ? (e.items || []).slice(0, 4) : (e.items || []);
     return `
       <div class="dk-card" style="margin-top:14px">
-        <div class="dk-between"><strong>Earnings &amp; Payouts</strong><span class="dk-fine">Read-only</span></div>
-        <div class="dk-strip" style="margin-top:10px">
-          <div class="dk-stat"><b>₹${esc(pending.toLocaleString('en-IN'))}</b><span>Pending (${esc(e.pendingCount || 0)})</span></div>
-          <div class="dk-stat"><b>₹${esc(settled.toLocaleString('en-IN'))}</b><span>Settled (${esc(e.settledCount || 0)})</span></div>
+        <div class="dk-between"><strong>Earnings &amp; Payouts</strong>
+          ${compact ? `<button class="dk-btn sm secondary" data-act="tab" data-v="earnings">Full ledger</button>` : `<span class="dk-fine">Cashfree · platform fee snapshotted</span>`}
         </div>
-        <p class="dk-fine" style="margin:10px 0 0">LavKare settles doctor payouts manually to your saved UPI. UTR references appear after the coordinator marks a batch paid.</p>
-        ${recent.length ? `<div class="dk-fine" style="margin-top:10px">${recent.map((it) => `
-          <div style="padding:6px 0;border-top:1px solid rgba(15,23,42,.08)">
-            ${esc(it.status === 'paid' ? 'Settled' : 'Pending')} · ₹${esc(Number(it.doctorNetAmount || 0).toLocaleString('en-IN'))}
-            ${it.payoutUtr ? ` · UTR ${esc(it.payoutUtr)}` : ''}
-          </div>`).join('')}</div>` : ''}
+        <div class="dk-strip" style="margin-top:10px">
+          <div class="dk-stat"><b>${esc(inr(total))}</b><span>Total earned</span></div>
+          <div class="dk-stat"><b>${esc(inr(pending))}</b><span>Pending (${esc(e.pendingCount || 0)})</span></div>
+          <div class="dk-stat"><b>${esc(inr(settled))}</b><span>Settled (${esc(e.settledCount || 0)})</span></div>
+        </div>
+        <p class="dk-fine" style="margin:10px 0 0">LavKare settles manually to your saved UPI/bank. Each row keeps the platform fee % locked at payment time.</p>
+        ${recent.length ? `<div style="margin-top:10px;overflow-x:auto">
+          <table class="dk-fine" style="width:100%;border-collapse:collapse;font-size:12px">
+            <thead><tr style="text-align:left;border-bottom:1px solid rgba(15,23,42,.12)">
+              <th style="padding:6px 4px">Date</th><th style="padding:6px 4px">Patient</th>
+              <th style="padding:6px 4px">Gross</th><th style="padding:6px 4px">Platform</th>
+              <th style="padding:6px 4px">Net</th><th style="padding:6px 4px">Status</th>
+            </tr></thead>
+            <tbody>${recent.map((it) => `
+              <tr style="border-top:1px solid rgba(15,23,42,.06)">
+                <td style="padding:6px 4px;white-space:nowrap">${esc(it.date || '—')}</td>
+                <td style="padding:6px 4px">${esc(it.patientName || 'Patient')}</td>
+                <td style="padding:6px 4px">${esc(inr(it.grossAmount))}</td>
+                <td style="padding:6px 4px">${esc(inr(it.platformFee))} <span class="dk-muted">(${esc(it.platformFeePercent != null ? it.platformFeePercent : 15)}%)</span></td>
+                <td style="padding:6px 4px"><strong>${esc(inr(it.doctorNetAmount))}</strong></td>
+                <td style="padding:6px 4px">${esc(payoutStatusLabel(it.payoutStatus || it.status))}
+                  ${it.payoutUtr ? `<div class="dk-muted">UTR ${esc(it.payoutUtr)}</div>` : ''}
+                </td>
+              </tr>`).join('')}
+            </tbody>
+          </table>
+        </div>` : `<p class="dk-fine" style="margin:10px 0 0">No paid consultations yet.</p>`}
       </div>`;
+  }
+
+  function renderEarnings() {
+    return `
+      <p class="dk-eyebrow">Payout ledger</p>
+      <h1 class="dk-h1">My Earnings</h1>
+      ${setupWarningHTML()}
+      ${earningsCardHTML(false)}
+      ${complianceHTML()}`;
   }
 
   function renderHome() {
@@ -731,7 +819,8 @@
         <strong>Registration ${esc(S.profile.verificationStatus)}</strong>
         <p class="dk-fine" style="margin:6px 0 0">A coordinator must approve your NMC/State registration before prescriptions and clinical AI unlock. You can still set UPI fees and profile details.</p>
       </div>` : ''}
-      ${earningsCardHTML()}
+      ${setupWarningHTML()}
+      ${earningsCardHTML(true)}
       <div class="dk-strip" style="margin-top:14px">
         <div class="dk-stat"><b>${st.upcoming}</b><span>Upcoming</span></div>
         <div class="dk-stat"><b>${st.completed}</b><span>Completed</span></div>
@@ -835,22 +924,43 @@
     return `
       <p class="dk-eyebrow">Clinical setup</p>
       <h1 class="dk-h1">Doctor Profile</h1>
+      ${setupWarningHTML()}
       <div class="dk-card dk-stack" style="margin-top:12px">
-        <h2 class="dk-h2" style="margin:0">Consultation Fee &amp; UPI Receiving Details</h2>
+        <h2 class="dk-h2" style="margin:0">OPD Consultation Fees</h2>
+        <p class="dk-fine" style="margin:0">Online fee is required before patients can book. Clinic fee is optional for in-person visits.</p>
         <div class="dk-grid2">
-          <div class="dk-field"><label>Online Consultation Fee (₹)</label><input type="number" min="0" data-field="profile.onlineFee" value="${esc(p.onlineFee)}"></div>
-          <div class="dk-field"><label>In-Clinic Fee (₹)</label><input type="number" min="0" data-field="profile.inClinicFee" value="${esc(p.inClinicFee)}"></div>
-          <div class="dk-field"><label>UPI ID</label><input data-field="profile.upiId" value="${esc(p.upiId || '')}" placeholder="drsharma@okaxis"></div>
+          <div class="dk-field"><label>Online OPD Fee (₹) *</label><input type="number" min="1" required data-field="profile.onlineFee" value="${esc(p.onlineFee)}"></div>
+          <div class="dk-field"><label>Clinic Fee (₹, optional)</label><input type="number" min="0" data-field="profile.inClinicFee" value="${esc(p.inClinicFee)}"></div>
           <div class="dk-field"><label>Daily Slot Capacity</label><input type="number" min="1" data-field="profile.slotCapacity" value="${esc(p.slotCapacity || 15)}"></div>
           <div class="dk-field" style="grid-column:1/-1"><label>Default Google Meet URL</label><input data-field="profile.defaultMeetUrl" value="${esc(p.defaultMeetUrl || '')}" placeholder="https://meet.google.com/..."></div>
+        </div>
+      </div>
+      <div class="dk-card dk-stack">
+        <h2 class="dk-h2" style="margin:0">Payout Destination (Bank / UPI)</h2>
+        <p class="dk-fine" style="margin:0">Where LavKare sends your consultation share after the platform fee. Bank account digits are masked in public APIs.</p>
+        <div class="dk-row" style="gap:16px;flex-wrap:wrap">
+          <label class="dk-fine"><input type="radio" name="payoutMethod" data-act="payout-method" data-v="upi" ${p.payoutMethod !== 'bank' ? 'checked' : ''}> UPI</label>
+          <label class="dk-fine"><input type="radio" name="payoutMethod" data-act="payout-method" data-v="bank" ${p.payoutMethod === 'bank' ? 'checked' : ''}> Bank transfer</label>
+        </div>
+        ${p.payoutMethod === 'bank' ? `
+        <div class="dk-grid2">
+          <div class="dk-field" style="grid-column:1/-1"><label>Account holder name *</label><input data-field="profile.accountHolderName" value="${esc(p.accountHolderName || '')}" placeholder="As per bank records"></div>
+          <div class="dk-field"><label>Account number *</label><input data-field="profile.bankAccountNumber" value="${esc(p.bankAccountNumber || '')}" inputmode="numeric" autocomplete="off"></div>
+          <div class="dk-field"><label>IFSC *</label><input data-field="profile.ifscCode" value="${esc(p.ifscCode || '')}" placeholder="HDFC0001234" style="text-transform:uppercase"></div>
+          <div class="dk-field"><label>PAN (optional)</label><input data-field="profile.panNumber" value="${esc(p.panNumber || '')}" placeholder="ABCDE1234F" style="text-transform:uppercase"></div>
+        </div>` : `
+        <div class="dk-grid2">
+          <div class="dk-field"><label>UPI ID *</label><input data-field="profile.upiId" value="${esc(p.upiId || '')}" placeholder="drsharma@okaxis"></div>
+          <div class="dk-field"><label>Account holder / display name</label><input data-field="profile.accountHolderName" value="${esc(p.accountHolderName || '')}" placeholder="${esc(p.name || 'Doctor')}"></div>
+          <div class="dk-field"><label>PAN (optional)</label><input data-field="profile.panNumber" value="${esc(p.panNumber || '')}" placeholder="ABCDE1234F" style="text-transform:uppercase"></div>
         </div>
         <div class="dk-row" style="flex-wrap:wrap;align-items:flex-start">
           <label class="dk-btn sm secondary">Upload UPI QR<input type="file" accept="image/*" data-act="upload-upi-qr" hidden></label>
           ${p.upiQrDataUrl ? `<img class="dk-upi-preview" src="${esc(p.upiQrDataUrl)}" alt="UPI QR Preview">` : `<div class="dk-fine">No QR uploaded</div>`}
-        </div>
+        </div>`}
         <div class="dk-row" style="justify-content:space-between;align-items:center">
           <span class="dk-badge">${ic('rupee', 14)} Verification: ${esc(p.verificationStatus || 'pending')}</span>
-          <button class="dk-btn sm secondary" data-act="save-profile">Save Payment Settings</button>
+          <button class="dk-btn sm secondary" data-act="save-profile">Save Fee &amp; Payout</button>
         </div>
       </div>
       <div class="dk-card dk-stack">
@@ -1380,11 +1490,19 @@
     const tabs = [
       { v: 'home', l: 'Home', i: 'home' },
       { v: 'schedule', l: 'Schedule', i: 'cal' },
+      { v: 'earnings', l: 'Earnings', i: 'rupee' },
       { v: 'profile', l: 'Profile', i: 'user' },
     ];
     return tabs
       .map((t) => `<button class="dk-navbtn" data-act="tab" data-v="${t.v}"${S.ui.tab === t.v ? ' aria-current="page"' : ''}>${ic(t.i, where === 'side' ? 20 : 22)}<span>${t.l}</span></button>`)
       .join('');
+  }
+
+  function mainTabHTML() {
+    if (S.ui.tab === 'home') return renderHome();
+    if (S.ui.tab === 'schedule') return renderSchedule();
+    if (S.ui.tab === 'earnings') return renderEarnings();
+    return renderProfile();
   }
 
   function render() {
@@ -1403,7 +1521,7 @@
         <div class="dk-layout">
           <nav class="dk-side" aria-label="Doctor navigation">${navButtons('side')}</nav>
           <div class="dk-main">
-            ${showCompleted ? renderCompletedRx() : `<div class="dk-scroll" id="dkScroll">${S.ui.tab === 'home' ? renderHome() : S.ui.tab === 'schedule' ? renderSchedule() : renderProfile()}</div>`}
+            ${showCompleted ? renderCompletedRx() : `<div class="dk-scroll" id="dkScroll">${mainTabHTML()}</div>`}
           </div>
         </div>
         ${!showCompleted ? `<nav class="dk-bottom" aria-label="Doctor tabs">${navButtons('bottom')}</nav>` : ''}
@@ -1996,12 +2114,36 @@
       else if (navigator.clipboard) navigator.clipboard.writeText(text).then(() => toast('Share text copied'));
       return;
     }
-    if (act === 'save-profile') {
-      S.profile.onlineFee = toNum(S.profile.onlineFee, 500);
-      S.profile.inClinicFee = toNum(S.profile.inClinicFee, 400);
-      S.profile.slotCapacity = toNum(S.profile.slotCapacity, 15);
+    if (act === 'payout-method') {
+      S.profile.payoutMethod = b.getAttribute('data-v') === 'bank' ? 'bank' : 'upi';
       save();
-      persistDoctorProfile().then(() => toast('Profile saved to cloud'));
+      render();
+      return;
+    }
+    if (act === 'save-profile') {
+      S.profile.onlineFee = toNum(S.profile.onlineFee, 0);
+      S.profile.inClinicFee = toNum(S.profile.inClinicFee, 0);
+      S.profile.clinicFee = S.profile.inClinicFee;
+      S.profile.slotCapacity = toNum(S.profile.slotCapacity, 15);
+      if (!(S.profile.onlineFee > 0)) {
+        toast('Set a positive Online OPD fee before going live');
+        return;
+      }
+      const method = S.profile.payoutMethod === 'bank' ? 'bank' : 'upi';
+      if (method === 'upi' && !(S.profile.upiId && String(S.profile.upiId).includes('@'))) {
+        toast('Enter a valid UPI ID (name@bank) for payouts');
+        return;
+      }
+      if (method === 'bank') {
+        if (!S.profile.accountHolderName || !S.profile.bankAccountNumber || !S.profile.ifscCode) {
+          toast('Bank payout needs holder name, account number, and IFSC');
+          return;
+        }
+        S.profile.ifscCode = String(S.profile.ifscCode || '').trim().toUpperCase();
+      }
+      if (S.profile.panNumber) S.profile.panNumber = String(S.profile.panNumber).trim().toUpperCase();
+      save();
+      persistDoctorProfile().then(() => toast('Fee & payout settings saved'));
       return;
     }
     if (act === 'verify-hpr') {

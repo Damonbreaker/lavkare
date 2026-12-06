@@ -41,7 +41,7 @@ router.post('/payouts/settle', authRequired, requireRoles('coordinator'), async 
       },
       { unpaidToDoctors: 0, platformCommission: 0, settled: 0 }
     );
-    res.json({ doctors, totals, message: 'Payouts marked paid' });
+    res.json({ doctors, totals, message: 'Payouts marked settled' });
   } catch (err) {
     console.error(err);
     res.status(err.status || 500).json({ error: err.message || 'Settle failed' });

@@ -238,71 +238,97 @@
   }
 
   function payoutCsv() {
-    const rows = [['doctor_name', 'doctor_id', 'upi_id', 'status', 'gross', 'platform_fee', 'doctor_net', 'cashfree_order_id', 'order_note', 'appointment_id', 'payout_utr', 'paid_at']];
+    const rows = [['doctor_name', 'doctor_id', 'payout_method', 'upi_id', 'account_holder', 'bank_account', 'ifsc', 'status', 'patient', 'gross', 'platform_fee_pct', 'platform_fee', 'doctor_net', 'cashfree_order_id', 'order_note', 'appointment_id', 'payout_utr', 'settled_at']];
     for (const d of S.payouts.doctors || []) {
       for (const it of d.items || []) {
         rows.push([
           d.doctorName || '',
           d.doctorId || '',
+          d.payoutMethod || '',
           d.upiId || '',
-          it.status || '',
+          d.accountHolderName || '',
+          d.bankAccountNumber || '',
+          d.ifscCode || '',
+          it.payoutStatus || it.status || '',
+          it.patientName || '',
           it.grossAmount || 0,
+          it.platformFeePercent || '',
           it.platformFee || 0,
           it.doctorNetAmount || 0,
           it.cashfreeOrderId || '',
           it.orderNote || '',
           it.appointmentId || '',
           it.payoutUtr || '',
-          it.paidAt || '',
+          it.settledAt || it.paidAt || '',
         ].map((v) => `"${String(v).replace(/"/g, '""')}"`));
       }
     }
     return rows.map((r) => r.join(',')).join('\n');
   }
 
+  function payoutDestHTML(d) {
+    if (d.payoutMethod === 'bank') {
+      return `<div class="co-fine">Bank <strong>${esc(d.accountHolderName || '—')}</strong>
+        · A/C <code>${esc(d.bankAccountNumber || d.bankAccountMasked || '—')}</code>
+        · IFSC <strong>${esc(d.ifscCode || '—')}</strong>
+        ${d.bankAccountNumber ? `<button class="co-btn sm secondary" data-act="copy-text" data-text="${esc(d.bankAccountNumber)}" type="button">Copy A/C</button>` : ''}
+        ${d.ifscCode ? `<button class="co-btn sm secondary" data-act="copy-text" data-text="${esc(d.ifscCode)}" type="button">Copy IFSC</button>` : ''}
+      </div>`;
+    }
+    return `<div class="co-fine">UPI <strong>${esc(d.upiId || '—')}</strong>
+      ${d.upiId ? `<button class="co-btn sm secondary" data-act="copy-upi" data-upi="${esc(d.upiId)}" type="button">Copy UPI</button>` : ''}
+    </div>`;
+  }
+
   function payoutsView() {
     const t = S.payouts.totals || {};
-    const docs = S.payouts.doctors || [];
+    const docs = (S.payouts.doctors || []).filter((d) => d.unpaidCount > 0 || (d.items || []).length);
+    const unpaidDocs = docs.filter((d) => d.unpaidCount > 0);
     return `
-      <p class="co-eyebrow">Manual UPI settlements</p>
+      <p class="co-eyebrow">Admin payout ledger</p>
       <h1 class="co-h1">Doctor Payouts</h1>
-      <p class="co-fine" style="margin-bottom:12px">Patient fees settle via Cashfree. Match rows to Cashfree Transactions using <strong>cashfree_order_id</strong> and <strong>order_note</strong>. Pay doctors from LavKare UPI and record the UTR.</p>
+      <p class="co-fine" style="margin-bottom:12px">Patient fees settle via Cashfree. Fee splits are snapshotted at payment. Pay doctors via their saved UPI/bank, then mark settled with the UTR.</p>
       <div class="co-strip" style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-bottom:14px">
         <div class="co-card"><div class="co-fine">Total Unpaid to Doctors</div><strong style="font-size:22px">${esc(inr(t.unpaidToDoctors))}</strong></div>
         <div class="co-card"><div class="co-fine">Platform Commission Earned</div><strong style="font-size:22px">${esc(inr(t.platformCommission))}</strong></div>
         <div class="co-card"><div class="co-fine">Total Settled</div><strong style="font-size:22px">${esc(inr(t.settled))}</strong></div>
       </div>
-      <div class="co-row" style="margin-bottom:12px">
+      <div class="co-row" style="margin-bottom:12px;gap:8px;flex-wrap:wrap">
         <button class="co-btn sm secondary" data-act="export-payouts-csv" type="button">Download CSV ledger</button>
+        <span class="co-pill ${unpaidDocs.length ? 'warn' : 'ok'}">${unpaidDocs.length} doctor(s) with pending payouts</span>
       </div>
       <div class="co-list">${docs.length ? docs.map((d) => `
         <div class="co-card co-stack">
           <div class="co-between">
             <strong>${esc(d.doctorName)}</strong>
-            <span class="co-pill ${d.unpaidCount ? 'warn' : 'ok'}">${d.unpaidCount ? d.unpaidCount + ' unpaid' : 'cleared'}</span>
+            <span class="co-pill ${d.unpaidCount ? 'warn' : 'ok'}">${d.unpaidCount ? d.unpaidCount + ' pending' : 'cleared'}</span>
           </div>
-          <div class="co-fine">UPI <strong>${esc(d.upiId || '—')}</strong>
-            ${d.upiId ? `<button class="co-btn sm secondary" data-act="copy-upi" data-upi="${esc(d.upiId)}" type="button">Copy UPI</button>` : ''}
-          </div>
-          <div class="co-fine">Net owed ${esc(inr(d.netPayable))} · Platform fee (pending) ${esc(inr(d.platformFeeTotal))} · Settled ${esc(inr(d.settledNet))}</div>
-          ${d.unpaidCount ? `<button class="co-btn sm" data-act="mark-paid" data-doctor="${esc(d.doctorId)}">Mark Paid</button>` : ''}
+          ${payoutDestHTML(d)}
+          <div class="co-fine">Payable now <strong>${esc(inr(d.netPayable))}</strong> · Platform fee (pending) ${esc(inr(d.platformFeeTotal))} · Settled ${esc(inr(d.settledNet))}</div>
+          ${d.unpaidCount ? `<button class="co-btn sm" data-act="mark-paid" data-doctor="${esc(d.doctorId)}">Mark as Settled (Enter UTR)</button>` : ''}
           <div style="overflow-x:auto;margin-top:8px">
             <table class="co-fine" style="width:100%;border-collapse:collapse;font-size:12px">
               <thead>
                 <tr style="text-align:left;border-bottom:1px solid rgba(15,23,42,.12)">
-                  <th style="padding:6px 4px">Status</th>
+                  <th style="padding:6px 4px">Date</th>
+                  <th style="padding:6px 4px">Patient</th>
+                  <th style="padding:6px 4px">Gross</th>
+                  <th style="padding:6px 4px">Fee %</th>
                   <th style="padding:6px 4px">Net</th>
-                  <th style="padding:6px 4px">Cashfree order_id</th>
-                  <th style="padding:6px 4px">order_note</th>
+                  <th style="padding:6px 4px">Status</th>
+                  <th style="padding:6px 4px">Cashfree order</th>
                 </tr>
               </thead>
               <tbody>${(d.items || []).map((it) => `
                 <tr style="border-top:1px solid rgba(15,23,42,.06);vertical-align:top">
-                  <td style="padding:6px 4px">${esc(it.status)}${it.payoutUtr ? `<div>UTR ${esc(it.payoutUtr)}</div>` : ''}</td>
-                  <td style="padding:6px 4px">${esc(inr(it.doctorNetAmount))}</td>
+                  <td style="padding:6px 4px;white-space:nowrap">${esc(it.date || '—')}</td>
+                  <td style="padding:6px 4px">${esc(it.patientName || '—')}</td>
+                  <td style="padding:6px 4px">${esc(inr(it.grossAmount))}</td>
+                  <td style="padding:6px 4px">${esc(it.platformFeePercent != null ? it.platformFeePercent : 15)}% · ${esc(inr(it.platformFee))}</td>
+                  <td style="padding:6px 4px"><strong>${esc(inr(it.doctorNetAmount))}</strong></td>
+                  <td style="padding:6px 4px">${esc(it.payoutStatus || it.status)}${it.payoutUtr ? `<div>UTR ${esc(it.payoutUtr)}</div>` : ''}</td>
                   <td style="padding:6px 4px"><code style="word-break:break-all">${esc(it.cashfreeOrderId || '—')}</code></td>
-                  <td style="padding:6px 4px;max-width:280px">${esc(it.orderNote || '—')}</td>
-                </tr>`).join('') || '<tr><td colspan="4" style="padding:6px 4px">None</td></tr>'}
+                </tr>`).join('') || '<tr><td colspan="7" style="padding:6px 4px">None</td></tr>'}
               </tbody>
             </table>
           </div>
@@ -706,13 +732,28 @@
       toast('CSV ledger downloaded');
       return;
     }
+    if (act === 'copy-text') {
+      const text = b.getAttribute('data-text') || '';
+      if (!text) return;
+      if (navigator.clipboard) navigator.clipboard.writeText(text).then(() => toast('Copied')).catch(() => toast(text));
+      else toast(text);
+      return;
+    }
     if (act === 'mark-paid') {
       const doctorId = b.getAttribute('data-doctor');
       const doc = (S.payouts.doctors || []).find((d) => d.doctorId === doctorId);
       if (!doc) return;
-      const pendingIds = (doc.items || []).filter((it) => it.status === 'pending').map((it) => it.id);
+      const pendingIds = (doc.items || [])
+        .filter((it) => {
+          const s = String(it.payoutStatus || it.status || '').toLowerCase();
+          return s === 'pending' || s === 'processing';
+        })
+        .map((it) => it.id);
       if (!pendingIds.length) return toast('Nothing pending');
-      const utr = prompt(`Enter UPI UTR after paying ${doc.doctorName} ${inr(doc.netPayable)} to ${doc.upiId || 'their UPI'}`, '');
+      const dest = doc.payoutMethod === 'bank'
+        ? `${doc.accountHolderName || 'account'} / ${doc.bankAccountNumber || doc.bankAccountMasked || ''} / ${doc.ifscCode || ''}`
+        : (doc.upiId || 'their UPI');
+      const utr = prompt(`Mark as Settled — enter UTR after paying ${doc.doctorName} ${inr(doc.netPayable)} to ${dest}`, '');
       if (!utr || String(utr).trim().length < 6) return toast('Valid UTR required');
       (async () => {
         try {
@@ -721,7 +762,7 @@
             doctors: res.doctors || [],
             totals: res.totals || S.payouts.totals,
           };
-          toast('Marked paid');
+          toast('Marked as settled');
           render();
         } catch (err) {
           toast(err.message || 'Settle failed');
