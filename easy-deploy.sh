@@ -176,9 +176,10 @@ info "Deploying Cloud SQL + Cloud Run via deploy-cloudrun.sh"
 chmod +x "$ROOT/deploy-cloudrun.sh"
 "$ROOT/deploy-cloudrun.sh"
 
-info "Mapping custom domain ${DOMAIN} → ${SERVICE} (${REGION})"
+info "Custom domain ${DOMAIN} → ${SERVICE} (${REGION})"
 MAP_OK=0
-# Domain mappings are regional — drop stale mapping from previous Cloud Run region if present
+# Classic Cloud Run domain-mappings are unavailable in asia-south1; prefer global HTTPS LB.
+# Drop stale regional domain-mappings from previous regions when present.
 for OLD_REGION in asia-southeast1 asia-south2 asia-east1; do
   if [[ "$OLD_REGION" != "$REGION" ]] \
     && gcloud beta run domain-mappings describe --domain="$DOMAIN" --region="$OLD_REGION" --project="$PROJECT_ID" >/dev/null 2>&1; then
@@ -190,16 +191,22 @@ done
 if gcloud beta run domain-mappings describe --domain="$DOMAIN" --region="$REGION" --project="$PROJECT_ID" >/dev/null 2>&1; then
   echo "Domain mapping already exists for ${DOMAIN} in ${REGION}."
   MAP_OK=1
+elif gcloud compute addresses describe lavkare-api-ip --global --project="$PROJECT_ID" >/dev/null 2>&1; then
+  LB_IP="$(gcloud compute addresses describe lavkare-api-ip --global --project="$PROJECT_ID" --format='value(address)')"
+  echo "Using global HTTPS Load Balancer for ${DOMAIN} (domain-mappings unsupported in ${REGION})."
+  echo "    LB IP: ${LB_IP}"
+  MAP_OK=2
 else
   if gcloud beta run domain-mappings create \
     --service="$SERVICE" \
     --domain="$DOMAIN" \
     --region="$REGION" \
-    --project="$PROJECT_ID"; then
+    --project="$PROJECT_ID" 2>/dev/null; then
     MAP_OK=1
   else
-    echo "WARNING: domain-mappings create failed (API may vary by region)."
-    echo "You can still use the Cloud Run URL printed above, or create a Load Balancer mapping in Console."
+    echo "NOTE: Cloud Run domain-mappings are not available in ${REGION}."
+    echo "      Use the global HTTPS LB (lavkare-api-ip) or the Cloud Run URL above."
+    echo "      Cloudflare DNS: A record api → LB IP, DNS-only (grey cloud) until cert is ACTIVE."
   fi
 fi
 
@@ -215,28 +222,27 @@ echo ""
 if [[ "$MAP_OK" -eq 1 ]]; then
   echo "DNS — what to add at Cloudflare (or your DNS host):"
   echo ""
-  # Prefer resourceRecords from the mapping
   RR="$(gcloud beta run domain-mappings describe --domain="$DOMAIN" --region="$REGION" --project="$PROJECT_ID" --format='yaml(status.resourceRecords)' 2>/dev/null || true)"
   if [[ -n "$RR" && "$RR" != "null" ]]; then
     echo "$RR"
-    echo ""
-    echo "In plain English:"
-    echo "  1. Open Cloudflare DNS for lavkare.in"
-    echo "  2. Add the CNAME (or A/AAAA) record(s) printed above for host \"api\""
-    echo "  3. Wait a few minutes, then open: https://${DOMAIN}/api/health"
-  else
-    echo "In plain English:"
-    echo "  1. Open Cloudflare → DNS → lavkare.in"
-    echo "  2. Add a CNAME record:"
-    echo "       Name:  api"
-    echo "       Target: ghs.googlehosted.com"
-    echo "       Proxy:  DNS only (grey cloud) while Google verifies the domain"
-    echo "  3. After Google shows the mapping as Active, you can turn the orange cloud on if desired"
-    echo "  4. Test:  curl https://${DOMAIN}/api/health"
   fi
+  echo "In plain English:"
+  echo "  1. Open Cloudflare DNS for lavkare.in"
+  echo "  2. Point host \"api\" at the records above (usually CNAME → ghs.googlehosted.com)"
+  echo "  3. Test: curl https://${DOMAIN}/api/health"
+elif [[ "$MAP_OK" -eq 2 ]]; then
+  LB_IP="$(gcloud compute addresses describe lavkare-api-ip --global --project="$PROJECT_ID" --format='value(address)' 2>/dev/null || true)"
+  echo "DNS — Cloudflare for ${DOMAIN} (asia-south1 uses HTTPS Load Balancer):"
+  echo "  1. Open Cloudflare → DNS → lavkare.in"
+  echo "  2. Delete any old CNAME for \"api\" → ghs.googlehosted.com"
+  echo "  3. Add an A record:"
+  echo "       Name:  api"
+  echo "       IPv4:  ${LB_IP:-<lavkare-api-ip>}"
+  echo "       Proxy: DNS only (grey cloud) until Google-managed cert is ACTIVE"
+  echo "  4. Test: curl https://${DOMAIN}/api/abdm/health  (Bearer required)"
 else
-  echo "DNS (fallback — mapping not created automatically):"
-  echo "  Name: api   Type: CNAME   Target: ghs.googlehosted.com   (DNS only / grey cloud first)"
+  echo "DNS (fallback):"
+  echo "  Prefer Cloud Run URL above, or create/use global LB IP lavkare-api-ip."
 fi
 
 echo ""

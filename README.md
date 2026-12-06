@@ -52,7 +52,7 @@ Optional: `window.API_BASE_URL = 'http://127.0.0.1:8080'`
 ## DNS
 
 - `lavkare.in` / `www` → Cloudflare Pages
-- `api.lavkare.in` → Cloud Run domain mapping in **asia-south1** (CNAME to `ghs.googlehosted.com` from `gcloud run domain-mappings`)
+- `api.lavkare.in` → global HTTPS Load Balancer → Cloud Run **asia-south1** (Cloudflare **A** record to LB IP; DNS-only until cert is ACTIVE)
 
 ## Deploy API
 

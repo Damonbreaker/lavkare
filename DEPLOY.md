@@ -39,6 +39,8 @@ gh repo create Damonbreaker/lavkare --public --source=. --remote=origin --push
 
 Pinned defaults: project `project-bfaf8ce5-6f14-4021-866`, Cloud Run region `asia-south1` (Mumbai — required for ABDM India geo-fencing). Existing Cloud SQL may remain in another region and is attached via `--set-cloudsql-instances`.
 
+`api.lavkare.in` uses a **global HTTPS Load Balancer** (serverless NEG → Cloud Run) because Cloud Run domain-mappings are not available in `asia-south1`. Cloudflare DNS should be an **A record** to the LB IP (`lavkare-api-ip`), DNS-only, until the Google-managed cert is ACTIVE.
+
 ```bash
 chmod +x easy-deploy.sh deploy-cloudrun.sh
 ./easy-deploy.sh
