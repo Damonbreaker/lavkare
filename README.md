@@ -21,11 +21,11 @@ Unified patient / doctor / coordinator OPD platform on Cloudflare Pages + Cloud 
 ## Deploy to Google Cloud (recommended)
 
 ```bash
-# One command for project project-bfaf8ce5-6f14-4021-866 / asia-southeast1
+# One command for project project-bfaf8ce5-6f14-4021-866 / asia-south1 (Mumbai)
 ./easy-deploy.sh
 ```
 
-This enables APIs, generates JWT/SQL/VAPID secrets into `.deploy-secrets/` (gitignored), deploys Cloud SQL + Cloud Run, and maps `api.lavkare.in` with plain-English DNS instructions.
+This enables APIs, generates JWT/SQL/VAPID secrets into `.deploy-secrets/` (gitignored), deploys Cloud SQL + Cloud Run in **asia-south1** (for ABDM India access), and maps `api.lavkare.in` with plain-English DNS instructions.
 
 ## Local development
 
@@ -52,7 +52,7 @@ Optional: `window.API_BASE_URL = 'http://127.0.0.1:8080'`
 ## DNS
 
 - `lavkare.in` / `www` → Cloudflare Pages
-- `api.lavkare.in` → Cloud Run domain mapping (CNAME/A records from `gcloud run domain-mappings`)
+- `api.lavkare.in` → Cloud Run domain mapping in **asia-south1** (CNAME to `ghs.googlehosted.com` from `gcloud run domain-mappings`)
 
 ## Deploy API
 

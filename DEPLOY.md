@@ -37,7 +37,7 @@ gh repo create Damonbreaker/lavkare --public --source=. --remote=origin --push
 
 ## C) Cloud SQL + Cloud Run (foolproof)
 
-Pinned defaults: project `project-bfaf8ce5-6f14-4021-866`, region `asia-southeast1`.
+Pinned defaults: project `project-bfaf8ce5-6f14-4021-866`, Cloud Run region `asia-south1` (Mumbai — required for ABDM India geo-fencing). Existing Cloud SQL may remain in another region and is attached via `--set-cloudsql-instances`.
 
 ```bash
 chmod +x easy-deploy.sh deploy-cloudrun.sh

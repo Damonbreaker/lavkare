@@ -4,7 +4,8 @@
 set -euo pipefail
 
 PROJECT_ID="${PROJECT_ID:-project-bfaf8ce5-6f14-4021-866}"
-REGION="${REGION:-asia-southeast1}"
+# Cloud Run region — asia-south1 (Mumbai) for ABDM India geo-fencing; Cloud SQL may stay elsewhere
+REGION="${REGION:-asia-south1}"
 SERVICE="${SERVICE:-lavkare-api}"
 DOMAIN="${DOMAIN:-api.lavkare.in}"
 CORS_ORIGINS="${CORS_ORIGINS:-https://lavkare.in,https://www.lavkare.in,http://127.0.0.1:8765,http://localhost:8765}"
@@ -177,8 +178,17 @@ chmod +x "$ROOT/deploy-cloudrun.sh"
 
 info "Mapping custom domain ${DOMAIN} → ${SERVICE} (${REGION})"
 MAP_OK=0
+# Domain mappings are regional — drop stale mapping from previous Cloud Run region if present
+for OLD_REGION in asia-southeast1 asia-south2 asia-east1; do
+  if [[ "$OLD_REGION" != "$REGION" ]] \
+    && gcloud beta run domain-mappings describe --domain="$DOMAIN" --region="$OLD_REGION" --project="$PROJECT_ID" >/dev/null 2>&1; then
+    echo "    Removing stale domain mapping for ${DOMAIN} in ${OLD_REGION}"
+    gcloud beta run domain-mappings delete --domain="$DOMAIN" --region="$OLD_REGION" --project="$PROJECT_ID" --quiet \
+      || echo "    WARNING: could not delete stale mapping in ${OLD_REGION}"
+  fi
+done
 if gcloud beta run domain-mappings describe --domain="$DOMAIN" --region="$REGION" --project="$PROJECT_ID" >/dev/null 2>&1; then
-  echo "Domain mapping already exists for ${DOMAIN}."
+  echo "Domain mapping already exists for ${DOMAIN} in ${REGION}."
   MAP_OK=1
 else
   if gcloud beta run domain-mappings create \

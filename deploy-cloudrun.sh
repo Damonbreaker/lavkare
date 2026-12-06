@@ -4,9 +4,12 @@
 set -euo pipefail
 
 PROJECT_ID="${PROJECT_ID:-$(gcloud config get-value project 2>/dev/null)}"
-REGION="${REGION:-asia-southeast1}"
+# Cloud Run deploy region (Mumbai). Existing Cloud SQL may live in another region —
+# we attach via connection name and do not recreate/move the DB.
+REGION="${REGION:-asia-south1}"
 SERVICE="${SERVICE:-lavkare-api}"
 SQL_INSTANCE="${SQL_INSTANCE:-lavkare-pg}"
+SQL_REGION="${SQL_REGION:-}"
 SQL_DB="${SQL_DB:-lavkare}"
 SQL_USER="${SQL_USER:-lavkare}"
 SQL_PASS="${SQL_PASS:-}"
@@ -62,18 +65,20 @@ gcloud services enable \
   secretmanager.googleapis.com \
   --project "$PROJECT_ID"
 
-echo "==> Ensure Cloud SQL instance ($SQL_INSTANCE) in $REGION"
+echo "==> Ensure Cloud SQL instance ($SQL_INSTANCE) — Cloud Run region: $REGION"
 if ! gcloud sql instances describe "$SQL_INSTANCE" --project "$PROJECT_ID" >/dev/null 2>&1; then
+  SQL_CREATE_REGION="${SQL_REGION:-$REGION}"
+  echo "    Creating new Cloud SQL in ${SQL_CREATE_REGION}"
   gcloud sql instances create "$SQL_INSTANCE" \
     --database-version=POSTGRES_15 \
     --tier=db-f1-micro \
-    --region="$REGION" \
+    --region="$SQL_CREATE_REGION" \
     --storage-size=10GB \
     --storage-auto-increase \
     --project "$PROJECT_ID"
 else
   EXISTING_REGION="$(gcloud sql instances describe "$SQL_INSTANCE" --project "$PROJECT_ID" --format='value(region)')"
-  echo "    Existing instance region: ${EXISTING_REGION}"
+  echo "    Reusing existing Cloud SQL in ${EXISTING_REGION} (not moved; attached cross-region if needed)"
 fi
 
 echo "==> Ensure database + user"
@@ -82,6 +87,8 @@ gcloud sql users create "$SQL_USER" --instance="$SQL_INSTANCE" --password="$SQL_
   gcloud sql users set-password "$SQL_USER" --instance="$SQL_INSTANCE" --password="$SQL_PASS" --project "$PROJECT_ID"
 
 CONNECTION_NAME="$(gcloud sql instances describe "$SQL_INSTANCE" --project "$PROJECT_ID" --format='value(connectionName)')"
+echo "    Cloud SQL connection: ${CONNECTION_NAME}"
+echo "    Deploying Cloud Run service ${SERVICE} → ${REGION}"
 # URL-encode password special chars for DATABASE_URL
 SQL_PASS_ENC="$(SQL_PASS="$SQL_PASS" python3 -c 'import os,urllib.parse; print(urllib.parse.quote(os.environ["SQL_PASS"], safe=""))')"
 DATABASE_URL="postgres://${SQL_USER}:${SQL_PASS_ENC}@/${SQL_DB}?host=/cloudsql/${CONNECTION_NAME}"
