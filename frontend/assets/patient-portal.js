@@ -612,6 +612,8 @@
         regNo: a.doctorRegistration || '',
         clinicName: a.clinicName || '',
         clinicAddress: a.clinicAddress || '',
+        username: a.doctorUsername || '',
+        profileUrl: a.doctorProfileUrl || (a.doctorUsername ? `https://lavkare.in/d/${encodeURIComponent(a.doctorUsername)}` : ''),
         letterhead: { logoDataUrl: '/assets/lavkare-logo.png' },
       };
       if (window.LavKareRxLetterhead) {

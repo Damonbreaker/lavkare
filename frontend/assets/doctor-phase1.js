@@ -1993,7 +1993,12 @@
     if (act === 'preview-blank-rx') {
       if (!window.LavKareRxLetterhead) return toast('Letterhead module missing');
       LavKareRxLetterhead.openPrint({
-        profile: S.profile,
+        profile: {
+          ...S.profile,
+          profileUrl: S.profile.username
+            ? `https://lavkare.in/d/${encodeURIComponent(S.profile.username)}`
+            : '',
+        },
         rx: {
           date: todayISO(),
           consultationId: 'PREVIEW',
@@ -2002,8 +2007,11 @@
           gender: 'F',
           chiefComplaint: 'Preview only',
           diagnosis: '—',
-          meds: [{ name: 'Dolo 650', strength: '650mg', form: 'Tab', human: '1 tablet in the Morning & Night • After food • for 5 days' }],
-          advice: 'This is a letterhead preview.',
+          meds: [
+            { name: 'Dolo 650', genericName: 'Paracetamol', strength: '650mg', form: 'Tab', human: '1 tablet in the Morning & Night • After food • for 5 days' },
+            { name: 'Cetirizine', genericName: 'Cetirizine', strength: '10mg', form: 'Tab', human: '1 tablet at Night • After food • for 5 days', instructions: 'May cause drowsiness' },
+          ],
+          advice: 'Rest and hydrate. This is a letterhead preview.',
           followUp: addDaysISO(7),
         },
       });
@@ -2090,7 +2098,15 @@
     if (act === 'print-rx') {
       const rx = S.ui.completedView;
       if (rx && window.LavKareRxLetterhead) {
-        LavKareRxLetterhead.openPrint({ profile: S.profile, rx });
+        LavKareRxLetterhead.openPrint({
+          profile: {
+            ...S.profile,
+            profileUrl: S.profile.username
+              ? `https://lavkare.in/d/${encodeURIComponent(S.profile.username)}`
+              : '',
+          },
+          rx,
+        });
       } else {
         window.print();
       }

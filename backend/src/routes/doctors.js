@@ -105,7 +105,7 @@ router.get('/:id/welcome-kit/qr.png', async (req, res) => {
       width: 1024,
       margin: 2,
       errorCorrectionLevel: 'H',
-      color: { dark: '#0A5A63', light: '#FFFFFF' },
+      color: { dark: '#0D5C5C', light: '#FFFFFF' },
     });
     res.setHeader('Content-Type', 'image/png');
     res.setHeader('Cache-Control', 'public, max-age=300');

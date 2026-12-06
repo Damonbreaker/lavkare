@@ -1,0 +1,162 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<title>Prescription — Dr. Ananya Mehra</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+  @page { size: A4; margin: 12mm; }
+  :root {
+    --teal: #0D5C5C;
+    --accent: #0EA5A4;
+    --ink: #0F172A;
+    --slate: #475569;
+    --mint: #F0F7F7;
+    --hairline: #CBD5E1;
+    --zebra: #F8FAFC;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: "Plus Jakarta Sans", Inter, system-ui, sans-serif;
+    color: var(--ink);
+    background: #fff;
+    font-size: 12.5px;
+    line-height: 1.45;
+  }
+  .rx-sheet { max-width: 800px; margin: 0 auto; padding: 20px 8px 20px; }
+  .rx-header {
+    display: flex; justify-content: space-between; align-items: flex-start; gap: 16px;
+    padding-bottom: 14px; margin-bottom: 14px; border-bottom: 1px solid var(--hairline);
+  }
+  .rx-header-doc { display: flex; gap: 12px; align-items: stretch; min-width: 0; flex: 1; }
+  .rx-accent { width: 4px; border-radius: 4px; background: linear-gradient(180deg, var(--teal), var(--accent)); flex: 0 0 auto; }
+  .rx-logo { height: 40px; width: auto; object-fit: contain; flex: 0 0 auto; margin-top: 2px; }
+  .rx-doc-name { font-size: 20px; font-weight: 800; color: var(--teal); letter-spacing: -.02em; line-height: 1.2; }
+  .rx-doc-meta { font-size: 12px; color: var(--slate); margin-top: 2px; }
+  .rx-custom-banner {
+    height: 96px; background-size: cover; background-position: center top;
+    border-radius: 10px; margin-bottom: 12px; border: 1px solid var(--hairline);
+  }
+  .rx-visit {
+    display: grid; grid-template-columns: 1.4fr 0.8fr 0.9fr 1fr; gap: 10px;
+    background: var(--mint); border-radius: 12px; padding: 12px 14px; margin-bottom: 14px;
+  }
+  .rx-visit span { display: block; font-size: 10px; font-weight: 600; color: var(--slate); text-transform: uppercase; letter-spacing: .04em; margin-bottom: 2px; }
+  .rx-visit strong { font-size: 13px; font-weight: 700; color: var(--ink); word-break: break-word; }
+  .rx-clinical { margin-bottom: 8px; }
+  .rx-clinical p { margin: 0 0 6px; }
+  .rx-label { font-weight: 700; color: var(--teal); }
+  .rx-rx {
+    display: inline-flex; align-items: center; gap: 8px; margin: 14px 0 8px;
+    font-size: 18px; font-weight: 800; color: var(--teal); letter-spacing: -.01em;
+  }
+  .rx-rx::before {
+    content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--accent);
+  }
+  .rx-table { width: 100%; border-collapse: collapse; margin: 0 0 14px; table-layout: fixed; }
+  .rx-table th, .rx-table td {
+    border: 1px solid var(--hairline); padding: 9px 10px; vertical-align: top; text-align: left;
+  }
+  .rx-table th {
+    background: var(--mint); font-size: 10px; font-weight: 700; text-transform: uppercase;
+    letter-spacing: .05em; color: var(--slate);
+  }
+  .rx-table tbody tr:nth-child(even) td { background: var(--zebra); }
+  .rx-col-num { width: 36px; }
+  .rx-col-med { width: 32%; }
+  .rx-col-dose { width: 38%; }
+  .rx-col-notes { width: 22%; }
+  .rx-fine { font-size: 11px; color: var(--slate); margin-top: 2px; }
+  .rx-empty { color: var(--slate); text-align: center; }
+  .rx-advice { margin: 10px 0 8px; }
+  .rx-advice h3, .rx-clinical h3 { margin: 0 0 4px; font-size: 12px; color: var(--teal); }
+  .rx-advice p { margin: 0; }
+  .rx-follow {
+    display: inline-flex; align-items: center; gap: 6px; margin-top: 8px;
+    background: var(--mint); color: var(--teal); border: 1px solid #c5e0e0;
+    border-radius: 999px; padding: 6px 12px; font-size: 12px; font-weight: 700;
+  }
+  .rx-bottom {
+    display: flex; justify-content: space-between; align-items: flex-end; gap: 16px;
+    margin-top: 28px; padding-top: 14px; border-top: 1px solid var(--hairline);
+  }
+  .rx-qr { text-align: center; width: 28mm; }
+  .rx-qr img {
+    width: 22mm; height: 22mm; display: block; margin: 0 auto 4px;
+    border: 1px solid var(--hairline); border-radius: 8px; padding: 2px; background: #fff;
+  }
+  .rx-qr span { font-size: 9px; font-weight: 700; color: var(--teal); letter-spacing: .01em; }
+  .rx-sign { text-align: right; min-width: 160px; }
+  .rx-sign img { height: 44px; max-width: 160px; object-fit: contain; margin-bottom: 4px; }
+  .rx-sign strong { display: block; font-size: 13px; color: var(--ink); }
+  .rx-sign .rx-fine { margin-top: 2px; }
+  .rx-actions { display: flex; gap: 8px; justify-content: center; margin: 16px 0; }
+  .rx-actions button {
+    min-height: 44px; border: 0; border-radius: 12px; padding: 0 16px;
+    font: inherit; font-weight: 700; background: var(--teal); color: #fff; cursor: pointer;
+  }
+  @media print { .rx-actions { display: none !important; } body { background: #fff; } }
+  @media (max-width: 640px) {
+    .rx-visit { grid-template-columns: 1fr 1fr; }
+    .rx-header { flex-direction: column-reverse; }
+    .rx-bottom { flex-direction: column; align-items: flex-start; }
+    .rx-sign { text-align: left; }
+  }
+</style></head><body>
+<article class="rx-sheet">
+  <div class="rx-header">
+           <div class="rx-header-doc"><div class="rx-accent"></div><div>
+      <div class="rx-doc-name">Dr. Ananya Mehra</div>
+      <div class="rx-doc-meta">MBBS, MD (Medicine) • General Physician</div>
+      
+      <div class="rx-doc-meta"><strong>Reg. No. DMC-28491</strong> (Delhi Medical Council)</div>
+      <div class="rx-doc-meta">Phone: +91 9810000001</div>
+    </div></div>
+           <img class="rx-logo" src="/assets/lavkare-logo.png" alt="LavKare">
+         </div>
+  <div class="rx-visit">
+    <div><span>Patient</span><strong>Priya Sharma</strong></div>
+    <div><span>Age / Gender</span><strong>32 / Female</strong></div>
+    <div><span>Date</span><strong>6 Dec 2026</strong></div>
+    <div><span>Consult ID</span><strong>LK-DEMO-ANANYA-001</strong></div>
+  </div>
+  <div class="rx-clinical">
+    <p><span class="rx-label">Chief Complaints:</span> Fever, body ache, mild cough for 2 days</p>
+    <p><span class="rx-label">Diagnosis:</span> Viral upper respiratory infection (clinical)</p>
+  </div>
+  <div class="rx-rx">Rx</div>
+  <table class="rx-table">
+      <thead><tr><th class="rx-col-num">#</th><th class="rx-col-med">Medicine</th><th class="rx-col-dose">Dosage &amp; Timing</th><th class="rx-col-notes">Notes</th></tr></thead>
+      <tbody><tr>
+        <td class="rx-col-num">1</td>
+        <td class="rx-col-med"><strong>Dolo 650 (Paracetamol)</strong><div class="rx-fine">650mg Tab</div></td>
+        <td class="rx-col-dose">1 tablet in the Morning &amp; 1 tablet at Night · After food · for 5 days</td>
+        <td class="rx-col-notes">For fever / pain</td>
+      </tr><tr>
+        <td class="rx-col-num">2</td>
+        <td class="rx-col-med"><strong>Pantocid 40 (Pantoprazole)</strong><div class="rx-fine">40mg Tab</div></td>
+        <td class="rx-col-dose">1 tablet in the Morning · Empty stomach · for 5 days</td>
+        <td class="rx-col-notes">—</td>
+      </tr><tr>
+        <td class="rx-col-num">3</td>
+        <td class="rx-col-med"><strong>Cetirizine</strong><div class="rx-fine">10mg Tab</div></td>
+        <td class="rx-col-dose">1 tablet at Night · After food · for 5 days</td>
+        <td class="rx-col-notes">May cause drowsiness</td>
+      </tr></tbody>
+    </table>
+  <div class="rx-advice"><h3>Advice</h3><p>Rest, warm fluids, and monitor temperature. Return sooner if fever persists beyond 3 days, breathing difficulty, or chest pain.</p></div>
+  <div class="rx-follow">Next Follow-Up · 13 Dec 2026</div>
+  <div class="rx-bottom">
+    <div class="rx-qr">
+           <img src="data:image/png;base64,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" alt="Follow-up QR">
+           <span>Scan for Follow-Up</span>
+         </div>
+    <div class="rx-sign">
+      <div style="height:36px"></div>
+      <strong>Dr. Ananya Mehra</strong>
+      <div class="rx-fine">DMC-28491</div>
+    </div>
+  </div>
+</article>
+
+</body></html>
