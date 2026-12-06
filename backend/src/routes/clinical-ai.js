@@ -9,6 +9,8 @@ const express = require('express');
 const { GEMINI_API_KEY } = require('../config');
 const { authRequired } = require('../middleware/auth');
 const db = require('../db');
+const { localSmartInstructions } = require('../rxShorthand');
+const { checkScheduleX } = require('../medicineReference');
 
 const router = express.Router();
 const MODEL = 'gemini-2.5-flash';
@@ -167,7 +169,7 @@ router.post('/', authRequired, async (req, res) => {
     const mode = modeOf(body);
 
     // Role gates
-    if (['soap', 'rx_safety', 'extractLabValuesFromReport', 'polishClinicalAdvice'].includes(mode)) {
+    if (['soap', 'rx_safety', 'extractLabValuesFromReport', 'polishClinicalAdvice', 'smart_instructions'].includes(mode)) {
       if (req.user.role !== 'doctor') return res.status(403).json({ error: 'Doctor only' });
       const user = await db.findUserById(req.user.id);
       if (!user || user.verification_status !== 'approved') {
@@ -181,7 +183,7 @@ router.post('/', authRequired, async (req, res) => {
         return res.status(403).json({ error: 'Forbidden' });
       }
     } else {
-      return res.status(400).json({ error: 'Unknown mode. Use triage | soap | rx_safety' });
+      return res.status(400).json({ error: 'Unknown mode. Use triage | soap | rx_safety | smart_instructions' });
     }
 
     await db.audit(req.user, 'clinical_ai.' + mode, {});
@@ -191,6 +193,11 @@ router.post('/', authRequired, async (req, res) => {
       if (mode === 'triage') return res.json(localTriage(body.complaint || body.input));
       if (mode === 'soap') return res.json(localSoap(body.notes || body.input));
       if (mode === 'rx_safety') return res.json(localRxSafety(body));
+      if (mode === 'smart_instructions') {
+        const result = localSmartInstructions(body);
+        result.scheduleX = checkScheduleX((body.meds || []).map((m) => `${m.name || ''} ${m.generic || ''}`).join(' '));
+        return res.json(result);
+      }
       if (mode === 'extractLabValuesFromReport') return res.json({ labs: FALLBACK_LABS, source: 'fallback' });
       if (mode === 'polishClinicalAdvice') {
         return res.json({
@@ -224,16 +231,33 @@ Return ONLY JSON:
       prompt = `Extract key lab values. Return ONLY JSON: {"labs":[{"name":"","value":"","unit":"","flag":"Low|High|Normal"}]}. Text:\n${String(body.input || '').slice(0, 6000)}`;
     } else if (mode === 'polishClinicalAdvice') {
       prompt = `Expand doctor shorthand into clear patient-friendly advice (2-4 sentences). Return ONLY JSON: {"text":""}. Notes:\n${String(body.notes || '')}`;
+    } else if (mode === 'smart_instructions') {
+      prompt = `You are helping an Indian telemedicine doctor write clear patient instructions.
+Diagnosis: ${String(body.diagnosis || '').slice(0, 200)}
+Chief complaint: ${String(body.chiefComplaint || '').slice(0, 200)}
+Medicines JSON: ${JSON.stringify(body.meds || []).slice(0, 4000)}
+Extra advice: ${String(body.advice || '').slice(0, 500)}
+Return ONLY JSON:
+{"perMedicine":[{"medicine":"","instructions":"","warnings":[]}],"generalAdvice":["..."],"missingFields":["..."]}`;
     }
 
     try {
       const parsed = await callGemini(prompt);
+      if (mode === 'smart_instructions') {
+        parsed.scheduleX = checkScheduleX((body.meds || []).map((m) => `${m.name || ''} ${m.generic || ''}`).join(' '));
+      }
       return res.json({ ...parsed, mode, source: 'gemini' });
     } catch (err) {
       console.error(err);
       if (mode === 'triage') return res.json({ ...localTriage(body.complaint || body.input), error: String(err.message || err) });
       if (mode === 'soap') return res.json({ ...localSoap(body.notes || body.input), error: String(err.message || err) });
       if (mode === 'rx_safety') return res.json({ ...localRxSafety(body), error: String(err.message || err) });
+      if (mode === 'smart_instructions') {
+        const result = localSmartInstructions(body);
+        result.scheduleX = checkScheduleX((body.meds || []).map((m) => `${m.name || ''} ${m.generic || ''}`).join(' '));
+        result.error = String(err.message || err);
+        return res.json(result);
+      }
       if (mode === 'extractLabValuesFromReport') {
         return res.json({ labs: FALLBACK_LABS, source: 'fallback', error: String(err.message || err) });
       }

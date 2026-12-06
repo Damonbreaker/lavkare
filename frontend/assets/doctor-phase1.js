@@ -67,41 +67,48 @@
   }
 
   /* —— Dose shorthand —— */
-  const FREQ_CHIPS = ['1-0-1', '1-0-0', '0-0-1', '1-1-1', '0-1-0', 'SOS'];
+  const FREQ_CHIPS = ['1-0-1', '1-0-0', '0-0-1', '1-1-1', '0-1-0', '1/2-0-1/2', 'OD', 'BD', 'TDS', 'QID', 'HS', 'SOS', 'STAT'];
   const MEAL_CHIPS = [
+    { c: 'BF', l: 'Before Food (AC)' },
+    { c: 'AF', l: 'After Food (PC)' },
     { c: 'BB', l: 'Before Breakfast' },
     { c: 'AB', l: 'After Breakfast' },
-    { c: 'BF', l: 'Before Food' },
-    { c: 'AF', l: 'After Food' },
+    { c: 'Empty stomach', l: 'Empty stomach' },
     { c: 'HS', l: 'At Bedtime' },
   ];
-  const DUR_CHIPS = ['5d', '7d', '15d', '1m'];
+  const DUR_CHIPS = ['3d', '5d', '7d', '1w', '2w', '1m'];
   const ADVICE_TAGS = ['Low Sugar Diet', 'Low Salt', 'Increase Hydration', '30-min Daily Walk', 'Avoid Oily/Spicy Food'];
+  const FREQ_ALIAS = { OD: '1-0-0', QD: '1-0-0', BD: '1-0-1', BID: '1-0-1', TDS: '1-1-1', TID: '1-1-1', QID: '1-1-1-1', HS: '0-0-1' };
 
   function translateDose(freq, meal, dur, form) {
-    const formWord = ({ Tab: 'Tablet', Cap: 'Capsule', Syp: 'Spoonful', Inj: 'Injection' }[form] || 'Dose');
+    const formWord = ({ Tab: 'tablet', Cap: 'capsule', Syp: 'spoonful', Inj: 'injection', Cream: 'application', Drops: 'drops' }[form] || 'dose');
+    let f = String(freq || '').trim();
+    const up = f.toUpperCase().replace(/\s+/g, '');
+    if (FREQ_ALIAS[up]) f = FREQ_ALIAS[up];
     let when = '';
-    if (freq === 'SOS') when = `Take ${formWord} as needed (SOS)`;
-    else if (freq) {
-      const parts = freq.split('-').map(Number);
-      const labels = [];
-      if (parts[0]) labels.push('Morning');
-      if (parts[1]) labels.push('Afternoon');
-      if (parts[2]) labels.push('Night');
-      const n = parts.filter(Boolean).length;
-      when = n ? `1 ${formWord} ${labels.join(' & ')}` : freq;
+    if (up === 'SOS') when = `Take ${formWord} as needed (SOS)`;
+    else if (up === 'STAT') when = `Take ${formWord} immediately (STAT)`;
+    else if (f) {
+      const parts = f.split('-');
+      const labels = ['Morning', 'Afternoon', 'Night'];
+      const bits = [];
+      parts.forEach((p, i) => {
+        if (!p || p === '0') return;
+        bits.push(`${p} ${formWord}${p !== '1' && !String(p).includes('/') ? 's' : ''} in the ${labels[i] || 'day'}`);
+      });
+      when = bits.join(' & ') || f;
     }
     const mealMap = Object.fromEntries(MEAL_CHIPS.map((x) => [x.c, x.l]));
     const mealTxt = mealMap[meal] || meal || '';
     let durTxt = '';
     if (dur) {
-      const m = String(dur).match(/^(\d+)\s*([dmw])$/i);
+      const m = String(dur).match(/^(\d+)\s*([dwm])$/i);
       if (m) {
-        const u = { d: 'day', m: 'month', w: 'week' }[m[2].toLowerCase()];
+        const u = { d: 'day', w: 'week', m: 'month' }[m[2].toLowerCase()];
         durTxt = `for ${m[1]} ${u}${Number(m[1]) > 1 ? 's' : ''}`;
       } else durTxt = `for ${dur}`;
     }
-    return [when, mealTxt, durTxt].filter(Boolean).join(', ');
+    return [when, mealTxt, durTxt].filter(Boolean).join(' • ');
   }
 
   /* —— Defaults —— */
@@ -288,6 +295,11 @@
         photoDataUrl: '',
         letterhead: {
           logoDataUrl: '/assets/lavkare-logo.png',
+          customImageDataUrl: '',
+          headerBannerDataUrl: '',
+          useCustom: false,
+          topMarginPx: 24,
+          bottomMarginPx: 48,
           headerTitle: '',
           credentials: '',
           addressBar: '',
@@ -296,6 +308,9 @@
         },
       },
       medicines: DEFAULT_MEDS,
+      medicineSuggest: [],
+      scheduleXWarn: '',
+      smartAdvice: null,
       tests: DEFAULT_TESTS,
       appointments: [],
       prescriptions: [],
@@ -439,11 +454,38 @@
       S.profile.hprId = u.hprId || S.profile.hprId || '';
       S.profile.abdmHprVerified = !!u.abdmHprVerified;
       S.profile.abdmHprVerifiedAt = u.abdmHprVerifiedAt || null;
+      if (u.letterhead && typeof u.letterhead === 'object') {
+        S.profile.letterhead = { ...S.profile.letterhead, ...u.letterhead };
+      }
+      if (!S.profile.letterhead.headerTitle) S.profile.letterhead.headerTitle = u.clinicName || S.profile.clinicName || '';
+      if (!S.profile.letterhead.credentials) {
+        S.profile.letterhead.credentials = [u.qualification, u.specialization].filter(Boolean).join(' · ');
+      }
+      if (!S.profile.letterhead.signatureName) S.profile.letterhead.signatureName = u.name || '';
       S.linkedCoordinators = me.coordinators || [];
       S.ui.needsDoctorDeclaration = !!me.needsDoctorDeclaration;
 
       const ap = await LavKareAPI.listAppointments();
       if (ap && Array.isArray(ap.appointments)) S.appointments = ap.appointments;
+
+      try {
+        const inv = await LavKareAPI.listMyMedicines();
+        if (inv.medicines && inv.medicines.length) {
+          S.medicines = inv.medicines.map((m) => ({
+            id: m.id,
+            brand: m.brandName,
+            brandName: m.brandName,
+            generic: m.genericName,
+            genericName: m.genericName,
+            strength: m.strength,
+            form: m.form,
+            defaultDose: m.defaultDosage,
+            defaultDosage: m.defaultDosage,
+            defaultTiming: m.defaultTiming,
+            usageCount: m.usageCount,
+          }));
+        }
+      } catch (_) {}
 
       const earnings = await LavKareAPI.doctorEarnings().catch(() => null);
       if (earnings) S.earnings = earnings;
@@ -486,6 +528,12 @@
         clinicLng: S.profile.clinicLng || '',
         isSelfCoordinator: !!S.profile.isSelfCoordinator,
         username: S.profile.username,
+        letterhead: {
+          ...S.profile.letterhead,
+          useCustom: !!(S.profile.letterhead.customImageDataUrl || S.profile.letterhead.headerBannerDataUrl),
+          topMarginPx: toNum(S.profile.letterhead.topMarginPx, 24),
+          bottomMarginPx: toNum(S.profile.letterhead.bottomMarginPx, 48),
+        },
       });
       await LavKareAPI.putClinicState({
         doctorName: S.profile.name,
@@ -875,29 +923,41 @@
       </div>` : ''}
       ${sub === 'letterhead' ? `
       <div class="dk-card">
-        <h2 class="dk-h2">Custom Letterhead Builder</h2>
-        <div class="dk-field"><label>Clinic Header Title</label><input data-field="profile.letterhead.headerTitle" value="${esc(lh.headerTitle)}"></div>
-        <div class="dk-field"><label>Doctor Credentials</label><input data-field="profile.letterhead.credentials" value="${esc(lh.credentials)}"></div>
-        <div class="dk-field"><label>Address / Contact Bar</label><input data-field="profile.letterhead.addressBar" value="${esc(lh.addressBar)}"></div>
-        <div class="dk-field"><label>Signature Name</label><input data-field="profile.letterhead.signatureName" value="${esc(lh.signatureName)}"></div>
-        <div class="dk-row" style="flex-wrap:wrap;margin-bottom:12px">
-          <label class="dk-btn sm secondary">Clinic Logo<input type="file" accept="image/*" data-act="upload-logo" hidden></label>
+        <h2 class="dk-h2">Prescription Letterhead</h2>
+        <p class="dk-fine">${(window.LavKareRxLetterhead && LavKareRxLetterhead.hasCustomLetterhead(lh))
+          ? '<span class="dk-badge ok">Custom letterhead active</span> — prescriptions use your uploaded header.'
+          : '<span class="dk-badge">Default LavKare letterhead</span> — upload a custom header to switch automatically.'}</p>
+        <div class="dk-field"><label>Clinic Header Title</label><input data-field="profile.letterhead.headerTitle" value="${esc(lh.headerTitle || p.clinicName || '')}"></div>
+        <div class="dk-field"><label>Doctor Credentials Line</label><input data-field="profile.letterhead.credentials" value="${esc(lh.credentials || [p.qualification, p.specialization].filter(Boolean).join(' · '))}"></div>
+        <div class="dk-field"><label>Address / Contact Bar</label><input data-field="profile.letterhead.addressBar" value="${esc(lh.addressBar || [p.clinicAddress, p.mobile].filter(Boolean).join(' · '))}"></div>
+        <div class="dk-field"><label>Signature Name (typed fallback)</label><input data-field="profile.letterhead.signatureName" value="${esc(lh.signatureName || p.name || '')}"></div>
+        <div class="dk-grid2">
+          <div class="dk-field"><label>Top safe margin (px)</label><input type="range" min="0" max="200" data-field="profile.letterhead.topMarginPx" value="${esc(lh.topMarginPx != null ? lh.topMarginPx : 24)}"><div class="dk-fine">${esc(lh.topMarginPx != null ? lh.topMarginPx : 24)}px</div></div>
+          <div class="dk-field"><label>Bottom safe margin (px)</label><input type="range" min="0" max="200" data-field="profile.letterhead.bottomMarginPx" value="${esc(lh.bottomMarginPx != null ? lh.bottomMarginPx : 48)}"><div class="dk-fine">${esc(lh.bottomMarginPx != null ? lh.bottomMarginPx : 48)}px</div></div>
+        </div>
+        <div class="dk-row" style="flex-wrap:wrap;margin-bottom:12px;gap:8px">
+          <label class="dk-btn sm secondary">Custom letterhead image<input type="file" accept="image/png,image/jpeg,image/jpg" data-act="upload-custom-lh" hidden></label>
           <label class="dk-btn sm secondary">Digital Signature<input type="file" accept="image/*" data-act="upload-sig" hidden></label>
+          ${(lh.customImageDataUrl || lh.headerBannerDataUrl) ? `<button class="dk-btn sm secondary" data-act="clear-custom-lh">Use Default LavKare</button>` : ''}
         </div>
         <p class="dk-eyebrow" style="text-align:center">Live preview</p>
-        <div class="dk-lh-preview">
+        <div class="dk-lh-preview" id="dkLhLive">
+          ${(lh.customImageDataUrl || lh.headerBannerDataUrl) ? `<img src="${esc(lh.customImageDataUrl || lh.headerBannerDataUrl)}" alt="Custom letterhead" style="width:100%;max-height:120px;object-fit:cover;border-radius:8px;margin-bottom:8px">` : ''}
           <div class="lh-top">
-            <img class="lh-logo" src="${esc(lh.logoDataUrl || '/assets/lavkare-logo.png')}" alt="">
+            <img class="lh-logo" src="${esc((lh.customImageDataUrl || lh.headerBannerDataUrl) ? (lh.logoDataUrl || '') : '/assets/lavkare-logo.png') || '/assets/lavkare-logo.png'}" alt="LavKare" onerror="this.src='/assets/lavkare-logo.png'">
             <div>
-              <div class="lh-title">${esc(lh.headerTitle)}</div>
-              <div class="lh-cred">${esc(lh.credentials)}</div>
+              <div class="lh-title">${esc(p.name || lh.headerTitle || 'Doctor')}</div>
+              <div class="lh-cred">${esc(lh.credentials || [p.qualification, p.specialization].filter(Boolean).join(' · '))}</div>
+              <div class="dk-fine">Reg. No. ${esc(p.regNo || '—')} · ${esc(p.registrationCouncil || '')}</div>
             </div>
           </div>
-          <div class="lh-bar">${esc(lh.addressBar)}</div>
+          <div class="lh-bar">${esc(lh.addressBar || [p.clinicName, p.clinicAddress, p.mobile].filter(Boolean).join(' · '))}</div>
           <div style="margin:8px 0;height:40px;background:#f5f7f8;border-radius:4px"></div>
-          <div class="lh-sig">${lh.signatureDataUrl ? `<img src="${esc(lh.signatureDataUrl)}" alt="">` : ''}<div>${esc(lh.signatureName)}</div></div>
+          <div class="lh-sig">${lh.signatureDataUrl ? `<img src="${esc(lh.signatureDataUrl)}" alt="">` : ''}<div>${esc(lh.signatureName || p.name)}</div><div class="dk-fine">Reg. No. ${esc(p.regNo || '—')}</div></div>
+          <div class="dk-fine" style="margin-top:10px;text-align:center">Digital consultation facilitated by LavKare · Prescribed independently by ${esc(p.name || 'Doctor')}</div>
         </div>
         <button class="dk-btn secondary" style="margin-top:12px" data-act="save-profile">Save Letterhead</button>
+        <button class="dk-btn sm" style="margin-top:8px;width:auto" data-act="preview-blank-rx">Preview blank Rx PDF</button>
       </div>` : ''}
       ${sub === 'meds' ? renderMedInventory() : ''}
       ${sub === 'tests' ? renderTestInventory() : ''}
@@ -972,6 +1032,7 @@
       doseFreq: '1-0-1',
       doseMeal: 'AF',
       doseDur: '5d',
+      diagnosis: '',
       testQuery: '',
       adviceTags: [],
       adviceText: '',
@@ -983,6 +1044,9 @@
       showMedSuggest: false,
       showTestSuggest: false,
     };
+    S.smartAdvice = null;
+    S.scheduleXWarn = '';
+    S.medicineSuggest = [];
     S.ui.meetCollapsed = false;
     S.ui.completedView = null;
     updateDoctorStatus('in_consultation');
@@ -1117,28 +1181,44 @@
     const p = S.profile;
     const lh = p.letterhead;
     const d = S.draft;
-    const medMatches = d.medQuery.length >= 2
-      ? S.medicines.filter((m) => `${m.brand} ${m.generic} ${m.strength}`.toLowerCase().includes(d.medQuery.toLowerCase())).slice(0, 6)
-      : [];
+    const medMatches = (S.medicineSuggest && S.medicineSuggest.length)
+      ? S.medicineSuggest
+      : (d.medQuery.length >= 2
+        ? S.medicines.filter((m) => `${m.brand || m.brandName} ${m.generic || m.genericName} ${m.strength}`.toLowerCase().includes(d.medQuery.toLowerCase())).slice(0, 6)
+          .map((m) => ({
+            id: m.id,
+            brandName: m.brand || m.brandName,
+            genericName: m.generic || m.genericName,
+            strength: m.strength,
+            form: m.form,
+            defaultDosage: m.defaultDose || m.defaultDosage,
+            source: 'inventory',
+          }))
+        : []);
     const testMatches = d.testQuery.length >= 1
       ? S.tests.filter((t) => t.name.toLowerCase().includes(d.testQuery.toLowerCase())).slice(0, 6)
       : [];
     const doseHuman = translateDose(d.doseFreq, d.doseMeal, d.doseDur, d.medForm);
+    const useCustom = window.LavKareRxLetterhead && LavKareRxLetterhead.hasCustomLetterhead(lh);
 
     return `
       <div class="dk-rx-letterhead">
+        ${useCustom && (lh.customImageDataUrl || lh.headerBannerDataUrl)
+          ? `<img src="${esc(lh.customImageDataUrl || lh.headerBannerDataUrl)}" alt="" style="width:100%;max-height:72px;object-fit:cover;border-radius:8px;margin-bottom:8px">`
+          : ''}
         <div class="lh-top">
-          <img class="lh-logo" src="${esc(lh.logoDataUrl || '/assets/lavkare-logo.png')}" alt="">
+          <img class="lh-logo" src="${esc(useCustom ? (lh.logoDataUrl || '/assets/lavkare-logo.png') : '/assets/lavkare-logo.png')}" alt="LavKare">
           <div>
-            <div style="font-weight:800;color:var(--dk-tint-2)">${esc(lh.headerTitle)}</div>
-            <div class="dk-fine">${esc(lh.credentials)}</div>
-            <div class="dk-fine">${esc(lh.addressBar)}</div>
+            <div style="font-weight:800;color:var(--dk-tint-2)">${esc(p.name || lh.headerTitle)}</div>
+            <div class="dk-fine">${esc(lh.credentials || [p.qualification, p.specialization].filter(Boolean).join(' · '))}</div>
+            <div class="dk-fine">Reg. No. ${esc(p.regNo || '—')} · ${esc(lh.addressBar || p.clinicAddress || '')}</div>
           </div>
         </div>
         <div class="dk-between dk-fine">
           <span>Date: ${esc(todayISO())}</span>
-          <span>${esc(c.consultationId)} · ${esc(p.doctorId)}</span>
+          <span>${esc(c.consultationId)}</span>
         </div>
+        <div class="dk-fine" style="margin-top:4px">${useCustom ? 'Custom letterhead' : 'Default LavKare letterhead'}</div>
       </div>
       <div class="dk-patient-strip">
         <span><b>${esc(a.patientName)}</b></span>
@@ -1146,6 +1226,7 @@
         <span>Wt ${esc(a.weight)} kg</span>
         <span>CC: ${esc(a.chiefComplaint)}</span>
       </div>
+      <div class="dk-field"><label>Diagnosis</label><input data-draft="diagnosis" value="${esc(d.diagnosis || '')}" placeholder="Clinical diagnosis"></div>
 
       <h2 class="dk-h2">Key Lab Findings</h2>
       <div class="dk-pills">
@@ -1162,20 +1243,21 @@
             <input id="dkMedInput" data-draft="medQuery" value="${esc(d.medQuery)}" placeholder="Type 2+ letters…" autocomplete="off">
           </div>
           ${d.showMedSuggest && medMatches.length ? `<div class="dk-suggest">${medMatches.map((m) => `
-            <button type="button" data-act="pick-med" data-id="${esc(m.id)}"><strong>${esc(m.brand)}</strong> ${esc(m.strength)} · ${esc(m.form)} <span class="dk-muted">(${esc(m.generic)})</span></button>`).join('')}</div>` : ''}
+            <button type="button" data-act="pick-med-obj" data-brand="${esc(m.brandName || m.brand || '')}" data-generic="${esc(m.genericName || m.generic || '')}" data-strength="${esc(m.strength || '')}" data-form="${esc(m.form || 'Tab')}" data-dose="${esc(m.defaultDosage || m.defaultDose || '')}" data-id="${esc(m.id || '')}" data-source="${esc(m.source || '')}"><strong>${esc(m.brandName || m.brand)}</strong> ${esc(m.strength)} · ${esc(m.form)} <span class="dk-muted">(${esc(m.genericName || m.generic || '')}${m.source === 'reference' ? ' · ref' : ''})</span></button>`).join('')}</div>` : ''}
         </div>
+        ${S.scheduleXWarn ? `<div class="dk-alert" style="background:#FDE8EC;color:#B8001A;padding:10px;border-radius:10px;font-size:13px">${esc(S.scheduleXWarn)}</div>` : ''}
         <div class="dk-grid2">
           <div class="dk-field"><label>Strength</label><input data-draft="medStrength" value="${esc(d.medStrength)}" placeholder="500mg"></div>
           <div class="dk-field"><label>Form</label>
             <select data-draft="medForm">
-              ${['Tab', 'Cap', 'Syp', 'Inj'].map((f) => `<option ${d.medForm === f ? 'selected' : ''}>${f}</option>`).join('')}
+              ${['Tab', 'Cap', 'Syp', 'Inj', 'Cream', 'Drops'].map((f) => `<option ${d.medForm === f ? 'selected' : ''}>${f}</option>`).join('')}
             </select>
           </div>
         </div>
         <div>
           <label class="dk-fine">Frequency</label>
           <div class="dk-chips">${FREQ_CHIPS.map((f) => `<button type="button" class="dk-chip ${d.doseFreq === f ? 'on' : ''}" data-act="set-freq" data-v="${f}">${f}</button>`).join('')}</div>
-          <input data-draft="doseFreq" value="${esc(d.doseFreq)}" placeholder="1-0-1" style="min-height:40px;padding:8px 12px;border-radius:10px;border:1px solid var(--dk-line);width:100%">
+          <input data-draft="doseFreq" value="${esc(d.doseFreq)}" placeholder="1-0-1 or BD" style="min-height:40px;padding:8px 12px;border-radius:10px;border:1px solid var(--dk-line);width:100%">
         </div>
         <div>
           <label class="dk-fine">Meal / Timing</label>
@@ -1187,17 +1269,26 @@
           <input data-draft="doseDur" value="${esc(d.doseDur)}" placeholder="5d" style="min-height:40px;padding:8px 12px;border-radius:10px;border:1px solid var(--dk-line);width:100%;margin-top:6px">
         </div>
         <div class="dk-translate">${esc(doseHuman)}</div>
-        <button class="dk-btn secondary" data-act="add-rx-med">${ic('plus', 16)} Add Medicine</button>
+        <div class="dk-row" style="gap:8px;flex-wrap:wrap">
+          <button class="dk-btn secondary" data-act="add-rx-med">${ic('plus', 16)} Add Medicine</button>
+          <button class="dk-btn sm secondary" data-act="save-med-inventory">Save to my inventory</button>
+        </div>
       </div>
 
       ${c.rxMeds.length ? `<table class="dk-rx-table"><thead><tr><th>#</th><th>Medicine</th><th>Dose</th><th></th></tr></thead><tbody>
         ${c.rxMeds.map((m, i) => `<tr>
           <td>${i + 1}</td>
-          <td><strong>${esc(m.name)}</strong> ${esc(m.strength)} ${esc(m.form)}<div class="dk-fine">${esc(m.human)}</div></td>
+          <td><strong>${esc(m.name)}</strong> ${esc(m.strength)} ${esc(m.form)}<div class="dk-fine">${esc(m.human)}</div>${m.instructions ? `<div class="dk-fine">${esc(m.instructions)}</div>` : ''}</td>
           <td>${esc(m.freq)} · ${esc(m.meal)} · ${esc(m.dur)}</td>
           <td><button class="dk-iconbtn danger" data-act="rx-del" data-i="${i}">${ic('trash', 14)}</button></td>
         </tr>`).join('')}
-      </tbody></table>` : ''}
+      </tbody></table>
+      <button class="dk-btn sm" style="width:auto;margin:8px 0" data-act="smart-instructions">Smart Instructions (AI)</button>
+      ${S.smartAdvice ? `<div class="dk-card" style="margin-bottom:12px"><strong>Patient instructions</strong>
+        <ul>${(S.smartAdvice.perMedicine || []).map((x) => `<li><strong>${esc(x.medicine)}</strong> — ${esc(x.instructions)}</li>`).join('')}</ul>
+        <div class="dk-fine">${(S.smartAdvice.generalAdvice || []).map(esc).join(' ')}</div>
+        ${(S.smartAdvice.missingFields || []).length ? `<div class="dk-alert" style="margin-top:8px;color:#9A5B00">Missing: ${esc((S.smartAdvice.missingFields || []).join('; '))}</div>` : ''}
+      </div>` : ''}` : ''}
 
       <h2 class="dk-h2">Next Follow-Up</h2>
       <div class="dk-card">
@@ -1268,48 +1359,17 @@
   function renderCompletedRx() {
     const rx = S.ui.completedView;
     if (!rx) return '';
-    const lh = S.profile.letterhead;
+    const preview = window.LavKareRxLetterhead
+      ? LavKareRxLetterhead.previewHTML({ profile: S.profile, rx })
+      : '';
     return `
       <div class="dk-scroll" style="padding-bottom:40px">
         <p class="dk-eyebrow">Session complete</p>
         <h1 class="dk-h1">Digital Prescription</h1>
-        <div class="dk-rx-print" id="dkRxPrint">
-          <div style="display:flex;gap:12px;align-items:center;border-bottom:2px solid var(--dk-tint);padding-bottom:10px;margin-bottom:12px">
-            <img src="${esc(lh.logoDataUrl || '/assets/lavkare-logo.png')}" alt="" style="height:48px;width:auto">
-            <div>
-              <div style="font-weight:800;font-size:18px;color:var(--dk-tint-2)">${esc(lh.headerTitle)}</div>
-              <div class="dk-fine">${esc(lh.credentials)}</div>
-              <div class="dk-fine">${esc(lh.addressBar)}</div>
-            </div>
-          </div>
-          <div class="dk-between dk-small" style="margin-bottom:10px">
-            <span>Date: ${esc(rx.date)}</span>
-            <span>${esc(rx.consultationId)} · ${esc(rx.doctorId)}</span>
-          </div>
-          <div style="background:var(--dk-soft);padding:10px 12px;border-radius:10px;margin-bottom:14px;font-size:14px">
-            <strong>${esc(rx.patientName)}</strong> · ${esc(rx.age)}y / ${esc(rx.gender)} · ${esc(rx.weight)} kg<br>
-            Chief complaint: ${esc(rx.chiefComplaint)}
-          </div>
-          ${rx.labs.length ? `<h3 style="margin:0 0 6px;font-size:14px">Key Lab Findings</h3>
-            <ul style="margin:0 0 14px;padding-left:18px">${rx.labs.map((l) => `<li>${esc(l.name)}: ${esc(l.value)} ${esc(l.unit || '')} ${l.flag ? `[${esc(l.flag)}]` : ''}</li>`).join('')}</ul>` : ''}
-          <h3 style="margin:0 0 6px;font-size:14px">℞ Prescription</h3>
-          <ol style="margin:0 0 14px;padding-left:18px">${rx.meds.map((m) => `
-            <li style="margin-bottom:8px"><strong>${esc(m.name)}</strong> ${esc(m.strength)} ${esc(m.form)} — ${esc(m.freq)} · ${esc(m.meal)} · ${esc(m.dur)}
-              <div class="dk-fine">${esc(m.human)}</div></li>`).join('') || '<li>No medicines prescribed</li>'}</ol>
-          ${rx.tests.length ? `<h3 style="margin:0 0 6px;font-size:14px">Recommended Tests</h3>
-            <ul style="margin:0 0 14px;padding-left:18px">${rx.tests.map((t) => `<li>${esc(t.name)}${t.prep ? ` — <em>${esc(t.prep)}</em>` : ''}</li>`).join('')}</ul>` : ''}
-          ${rx.advice ? `<h3 style="margin:0 0 6px;font-size:14px">Advice</h3><p style="margin:0 0 14px">${esc(rx.advice)}</p>` : ''}
-          <p style="margin:0 0 8px"><strong>Follow-up:</strong> ${esc(rx.followUp)}</p>
-          ${rx.referral ? `<p style="margin:0 0 8px"><strong>Referral:</strong> ${esc(rx.referral)}${rx.referralNote ? ` — ${esc(rx.referralNote)}` : ''}</p>` : ''}
-          <div style="margin-top:28px;text-align:right">
-            ${lh.signatureDataUrl ? `<img src="${esc(lh.signatureDataUrl)}" alt="" style="height:40px"><br>` : ''}
-            <strong>${esc(lh.signatureName || S.profile.name)}</strong><br>
-            <span class="dk-fine">${esc(S.profile.specialization)} · ${esc(S.profile.regNo)}</span>
-          </div>
-          <div class="print-actions">
-            <button class="dk-btn secondary" style="width:auto" data-act="print-rx">Print / Save PDF</button>
-            <button class="dk-btn" style="width:auto" data-act="back-home">Back to Home</button>
-          </div>
+        <div class="dk-rx-print" id="dkRxPrint">${preview}</div>
+        <div class="print-actions" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
+          <button class="dk-btn secondary" style="width:auto" data-act="print-rx">Print / Save PDF</button>
+          <button class="dk-btn" style="width:auto" data-act="back-home">Back to Home</button>
         </div>
         ${complianceHTML()}
       </div>`;
@@ -1395,10 +1455,12 @@
       gender: a.gender,
       weight: a.weight,
       chiefComplaint: a.chiefComplaint,
+      diagnosis: d.diagnosis || '',
       labs: (c.selectedLabs || []).slice(),
       meds: (c.rxMeds || []).slice(),
       tests: (c.orderedTests || []).slice(),
       advice: adviceParts.join('. '),
+      specialAdvice: adviceParts.join('. '),
       followUp: d.followUp,
       referral: d.disposition === 'refer' ? d.referralName : '',
       referralNote: d.disposition === 'refer' ? d.referralNote : '',
@@ -1669,16 +1731,30 @@
     if (act === 'pick-med') {
       const m = S.medicines.find((x) => x.id === id);
       if (!m) return;
-      S.draft.medQuery = `${m.brand} (${m.generic})`;
+      S.draft.medQuery = `${m.brand || m.brandName} (${m.generic || m.genericName || ''})`;
       S.draft.medStrength = m.strength;
       S.draft.medForm = m.form;
-      S.draft.doseFreq = m.defaultDose || S.draft.doseFreq;
+      S.draft.doseFreq = m.defaultDose || m.defaultDosage || S.draft.doseFreq;
       S.draft.showMedSuggest = false;
+      S.medicineSuggest = [];
+      if (m.id && LavKareAPI.useMyMedicine) LavKareAPI.useMyMedicine(m.id).catch(() => undefined);
       render();
-      setTimeout(() => {
-        const freq = document.querySelector('[data-draft="doseFreq"]');
-        if (freq) freq.focus();
-      }, 50);
+      return;
+    }
+    if (act === 'pick-med-obj') {
+      const brand = btn.getAttribute('data-brand') || '';
+      const generic = btn.getAttribute('data-generic') || '';
+      S.draft.medQuery = generic ? `${brand} (${generic})` : brand;
+      S.draft.medStrength = btn.getAttribute('data-strength') || '';
+      S.draft.medForm = btn.getAttribute('data-form') || 'Tab';
+      const dose = btn.getAttribute('data-dose');
+      if (dose) S.draft.doseFreq = dose;
+      S.draft.showMedSuggest = false;
+      S.medicineSuggest = [];
+      const mid = btn.getAttribute('data-id');
+      if (mid && LavKareAPI.useMyMedicine) LavKareAPI.useMyMedicine(mid).catch(() => undefined);
+      checkMedScheduleX(S.draft.medQuery);
+      render();
       return;
     }
     if (act === 'set-freq') {
@@ -1702,20 +1778,117 @@
         toast('Enter a medicine name');
         return;
       }
-      S.ui.consult.rxMeds.push({
+      if (!S.draft.doseDur) {
+        toast('Set duration (e.g. 5d) before adding');
+        return;
+      }
+      const human = translateDose(S.draft.doseFreq, S.draft.doseMeal, S.draft.doseDur, S.draft.medForm);
+      const medRow = {
         name,
         strength: S.draft.medStrength,
         form: S.draft.medForm,
         freq: S.draft.doseFreq,
         meal: S.draft.doseMeal,
         dur: S.draft.doseDur,
-        human: translateDose(S.draft.doseFreq, S.draft.doseMeal, S.draft.doseDur, S.draft.medForm),
-      });
-      S.draft.medQuery = '';
-      S.draft.medStrength = '';
-      S.draft.showMedSuggest = false;
+        human,
+        instructions: '',
+      };
+      (async () => {
+        try {
+          const guard = await LavKareAPI.checkScheduleX(name);
+          if (guard && !guard.ok) {
+            S.scheduleXWarn = (guard.issues || []).map((i) => `${i.drugMatch}: ${i.reason}`).join(' · ')
+              || guard.guidance || 'Restricted medicine for telemedicine';
+            toast('Schedule X / restricted medicine warning');
+            render();
+            if (!confirm('This medicine may be restricted for telemedicine. Add anyway?')) return;
+          } else {
+            S.scheduleXWarn = '';
+          }
+        } catch (_) {}
+        S.ui.consult.rxMeds.push(medRow);
+        S.draft.medQuery = '';
+        S.draft.medStrength = '';
+        S.draft.showMedSuggest = false;
+        S.medicineSuggest = [];
+        render();
+        toast('Medicine added');
+      })();
+      return;
+    }
+    if (act === 'save-med-inventory') {
+      const name = S.draft.medQuery.trim();
+      if (!name) return toast('Enter a medicine first');
+      const brand = name.replace(/\s*\(.*$/, '').trim();
+      const genericMatch = name.match(/\(([^)]+)\)/);
+      LavKareAPI.saveMyMedicine({
+        brandName: brand,
+        genericName: genericMatch ? genericMatch[1] : '',
+        strength: S.draft.medStrength,
+        form: S.draft.medForm,
+        defaultDosage: S.draft.doseFreq,
+        defaultTiming: S.draft.doseMeal,
+      }).then((res) => {
+        if (res.scheduleX && !res.scheduleX.ok) {
+          S.scheduleXWarn = res.scheduleX.guidance || 'Restricted medicine flag';
+        }
+        toast('Saved to your inventory');
+        return hydrateFromApi();
+      }).then(() => render()).catch((err) => toast(err.message || 'Could not save medicine'));
+      return;
+    }
+    if (act === 'smart-instructions') {
+      const a = getAppt(S.ui.consult?.apptId);
+      LavKareAPI.smartInstructions({
+        meds: S.ui.consult.rxMeds,
+        diagnosis: S.draft.diagnosis || '',
+        chiefComplaint: a?.chiefComplaint || '',
+        advice: [...S.draft.adviceTags, S.draft.adviceText].filter(Boolean).join('. '),
+      }).then((res) => {
+        S.smartAdvice = res;
+        if (res.scheduleX && !res.scheduleX.ok) {
+          S.scheduleXWarn = (res.scheduleX.issues || []).map((i) => i.reason).join(' · ');
+        }
+        // Attach per-med instructions onto rx lines
+        (res.perMedicine || []).forEach((pm) => {
+          const hit = (S.ui.consult.rxMeds || []).find((m) => String(m.name).toLowerCase().includes(String(pm.medicine || '').toLowerCase().slice(0, 8)));
+          if (hit && pm.instructions) hit.instructions = pm.instructions;
+        });
+        if ((res.generalAdvice || []).length) {
+          S.draft.adviceText = [S.draft.adviceText, ...res.generalAdvice].filter(Boolean).join('\n');
+        }
+        toast('Smart instructions ready');
+        render();
+      }).catch((err) => toast(err.message || 'Smart instructions failed'));
+      return;
+    }
+    if (act === 'clear-custom-lh') {
+      S.profile.letterhead.customImageDataUrl = '';
+      S.profile.letterhead.headerBannerDataUrl = '';
+      S.profile.letterhead.useCustom = false;
+      S.profile.letterhead.logoDataUrl = '/assets/lavkare-logo.png';
+      save();
       render();
-      toast('Medicine added');
+      toast('Reverted to Default LavKare letterhead');
+      return;
+    }
+    if (act === 'preview-blank-rx') {
+      if (!window.LavKareRxLetterhead) return toast('Letterhead module missing');
+      LavKareRxLetterhead.openPrint({
+        profile: S.profile,
+        rx: {
+          date: todayISO(),
+          consultationId: 'PREVIEW',
+          patientName: 'Sample Patient',
+          age: 30,
+          gender: 'F',
+          chiefComplaint: 'Preview only',
+          diagnosis: '—',
+          meds: [{ name: 'Dolo 650', strength: '650mg', form: 'Tab', human: '1 tablet in the Morning & Night • After food • for 5 days' }],
+          advice: 'This is a letterhead preview.',
+          followUp: addDaysISO(7),
+        },
+      });
       return;
     }
     if (act === 'rx-del') {
@@ -1797,7 +1970,12 @@
       return;
     }
     if (act === 'print-rx') {
-      window.print();
+      const rx = S.ui.completedView;
+      if (rx && window.LavKareRxLetterhead) {
+        LavKareRxLetterhead.openPrint({ profile: S.profile, rx });
+      } else {
+        window.print();
+      }
       return;
     }
     if (act === 'back-home') {
@@ -1854,11 +2032,24 @@
       if (!brand) return;
       const generic = prompt('Generic name', '') || '';
       const strength = prompt('Strength (e.g. 500mg)', '500mg') || '';
-      const form = prompt('Form (Tab/Cap/Syp)', 'Tab') || 'Tab';
+      const form = prompt('Form (Tab/Cap/Syp/Inj/Cream/Drops)', 'Tab') || 'Tab';
       const defaultDose = prompt('Default dose code', '1-0-1') || '1-0-1';
-      S.medicines.unshift({ id: uid('med'), brand, generic, strength, form, defaultDose });
-      save();
-      render();
+      LavKareAPI.saveMyMedicine({
+        brandName: brand, genericName: generic, strength, form, defaultDosage: defaultDose,
+      }).then((res) => {
+        S.medicines.unshift({
+          id: res.medicine.id, brand, brandName: brand, generic, genericName: generic,
+          strength, form, defaultDose, defaultDosage: defaultDose,
+        });
+        save();
+        render();
+        toast('Medicine added to inventory');
+      }).catch((err) => {
+        S.medicines.unshift({ id: uid('med'), brand, generic, strength, form, defaultDose });
+        save();
+        render();
+        toast(err.message || 'Saved locally');
+      });
       return;
     }
     if (act === 'med-edit') {
@@ -1876,6 +2067,9 @@
     if (act === 'med-del') {
       S.medicines = S.medicines.filter((x) => x.id !== id);
       save();
+      if (id && LavKareAPI.deleteMyMedicine) {
+        LavKareAPI.deleteMyMedicine(id).catch(() => undefined);
+      }
       render();
       return;
     }
@@ -1930,6 +2124,23 @@
       });
       return;
     }
+    if (t.matches('input[data-act="upload-custom-lh"]') && t.files && t.files[0]) {
+      const file = t.files[0];
+      if (file.size > 2.5 * 1024 * 1024) {
+        toast('Letterhead image must be under 2.5MB');
+        return;
+      }
+      readFileAsDataURL(file).then((url) => {
+        S.profile.letterhead.customImageDataUrl = url;
+        S.profile.letterhead.headerBannerDataUrl = url;
+        S.profile.letterhead.useCustom = true;
+        if (S.profile.letterhead.topMarginPx < 80) S.profile.letterhead.topMarginPx = 120;
+        save();
+        render();
+        toast('Custom letterhead uploaded — auto-selected for prescriptions');
+      });
+      return;
+    }
     if (t.matches('input[data-act="upload-sig"]') && t.files && t.files[0]) {
       readFileAsDataURL(t.files[0]).then((url) => {
         S.profile.letterhead.signatureDataUrl = url;
@@ -1967,11 +2178,26 @@
       S.draft[key] = t.value;
       if (key === 'medQuery') {
         S.draft.showMedSuggest = t.value.length >= 2;
-        render();
-        const inp = $('#dkMedInput');
-        if (inp) {
-          inp.focus();
-          inp.setSelectionRange(inp.value.length, inp.value.length);
+        clearTimeout(S._medSearchT);
+        if (t.value.length >= 2) {
+          S._medSearchT = setTimeout(() => {
+            LavKareAPI.searchMedicines(t.value).then((res) => {
+              S.medicineSuggest = res.medicines || [];
+              checkMedScheduleX(t.value);
+              render();
+              const inp = $('#dkMedInput');
+              if (inp) {
+                inp.focus();
+                inp.setSelectionRange(inp.value.length, inp.value.length);
+              }
+            }).catch(() => {
+              render();
+            });
+          }, 220);
+        } else {
+          S.medicineSuggest = [];
+          S.scheduleXWarn = '';
+          render();
         }
       } else if (key === 'testQuery') {
         S.draft.showTestSuggest = t.value.length >= 1;
@@ -1981,6 +2207,14 @@
         if (tr) tr.textContent = translateDose(S.draft.doseFreq, S.draft.doseMeal, S.draft.doseDur, S.draft.medForm);
       }
     }
+  }
+
+  function checkMedScheduleX(text) {
+    LavKareAPI.checkScheduleX(text).then((guard) => {
+      S.scheduleXWarn = (!guard.ok)
+        ? ((guard.issues || []).map((i) => `${i.drugMatch}: ${i.reason}`).join(' · ') || guard.guidance)
+        : '';
+    }).catch(() => undefined);
   }
 
   function onKey(e) {

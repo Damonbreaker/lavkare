@@ -13,6 +13,7 @@ const pushRoutes = require('./routes/push');
 const { router: paymentsRoutes, cashfreeWebhookHandler } = require('./routes/payments');
 const payoutsRoutes = require('./routes/payouts');
 const abdmRoutes = require('./routes/abdm');
+const medicinesRoutes = require('./routes/medicines');
 const push = require('./push');
 const cashfree = require('./cashfree');
 
@@ -88,6 +89,7 @@ async function main() {
         '/api/payments/cashfree/webhook',
         '/api/coordinator/payouts',
         '/api/clinical-ai',
+        '/api/medicines/search',
         '/api/abdm/health',
       ],
     });
@@ -99,6 +101,7 @@ async function main() {
   app.use('/api/doctors', payoutsRoutes); // /me/earnings
   app.use('/api/appointments', appointmentsRoutes);
   app.use('/api/clinical-ai', clinicalAiRoutes);
+  app.use('/api/medicines', medicinesRoutes);
   app.use('/api/push', pushRoutes);
   app.use('/api/clinic', clinicRoutes);
   app.use('/api/payments', paymentsRoutes);
@@ -111,6 +114,7 @@ async function main() {
   app.use('/v1/doctors', payoutsRoutes);
   app.use('/v1/appointments', appointmentsRoutes);
   app.use('/v1/clinical-ai', clinicalAiRoutes);
+  app.use('/v1/medicines', medicinesRoutes);
   app.use('/v1/push', pushRoutes);
   app.use('/v1/clinic', clinicRoutes);
   app.use('/v1/payments', paymentsRoutes);

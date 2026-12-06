@@ -213,6 +213,29 @@
     },
     savePrescription(rx) { return this.request('/api/clinic/prescriptions', { method: 'POST', body: rx }); },
     clinicalAi(body) { return this.request('/api/clinical-ai', { method: 'POST', body }); },
+    searchMedicines(q) {
+      return this.request('/api/medicines/search?q=' + encodeURIComponent(q || ''));
+    },
+    listMyMedicines() { return this.request('/api/medicines/mine'); },
+    saveMyMedicine(body) {
+      return this.request('/api/medicines/mine', { method: 'POST', body });
+    },
+    deleteMyMedicine(id) {
+      return this.request('/api/medicines/mine/' + encodeURIComponent(id), { method: 'DELETE' });
+    },
+    useMyMedicine(id) {
+      return this.request('/api/medicines/mine/' + encodeURIComponent(id) + '/use', { method: 'POST', body: {} });
+    },
+    parseRxShorthand(body) {
+      return this.request('/api/medicines/parse-shorthand', { method: 'POST', body });
+    },
+    checkScheduleX(text) {
+      return this.request('/api/medicines/check-schedule-x', { method: 'POST', body: { text } });
+    },
+    smartInstructions(body) {
+      return this.request('/api/medicines/smart-instructions', { method: 'POST', body })
+        .catch(() => this.request('/api/clinical-ai', { method: 'POST', body: Object.assign({ mode: 'smart_instructions' }, body || {}) }));
+    },
     getVapidPublicKey() { return this.request('/api/push/vapid-public-key'); },
     pushSubscribe(subscription) {
       return this.request('/api/push/subscribe', {

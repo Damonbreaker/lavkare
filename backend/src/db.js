@@ -19,6 +19,7 @@ const mem = {
   abdm_callback_logs: [],
   clinic_state: null,
   audit_events: [],
+  doctor_medicines: [],
 };
 
 let pool = null;
@@ -372,6 +373,27 @@ async function migrate() {
   }
   await query(`CREATE UNIQUE INDEX IF NOT EXISTS appointments_join_token_uq ON appointments (join_token) WHERE join_token IS NOT NULL`);
   await query(`ALTER TABLE doctor_payouts ADD COLUMN IF NOT EXISTS cashfree_order_note TEXT DEFAULT ''`);
+
+  // Doctor personal medicine inventory + letterhead JSON
+  await query(`
+    CREATE TABLE IF NOT EXISTS doctor_medicines (
+      id TEXT PRIMARY KEY,
+      doctor_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      brand_name TEXT NOT NULL,
+      generic_name TEXT DEFAULT '',
+      strength TEXT DEFAULT '',
+      form TEXT DEFAULT 'Tab',
+      default_dosage TEXT DEFAULT '',
+      default_timing TEXT DEFAULT '',
+      default_instructions TEXT DEFAULT '',
+      usage_count INT NOT NULL DEFAULT 0,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+  await query(`CREATE INDEX IF NOT EXISTS doctor_medicines_doctor_idx ON doctor_medicines (doctor_id, usage_count DESC)`);
+  await query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS letterhead JSONB DEFAULT '{}'::jsonb`);
+  if (!mem.doctor_medicines) mem.doctor_medicines = [];
   await query(`CREATE INDEX IF NOT EXISTS appointments_cashfree_order_idx ON appointments (cashfree_order_id) WHERE cashfree_order_id IS NOT NULL`);
   await query(`CREATE INDEX IF NOT EXISTS doctor_payouts_doctor_status_idx ON doctor_payouts (doctor_id, status)`);
   // Migrate checked_in_at from TEXT → TIMESTAMPTZ if needed (best-effort)
@@ -433,6 +455,7 @@ function publicUser(u) {
     abhaAddress: u.abha_address || '',
     abhaVerified: !!u.abha_verified,
     abhaLinkMeta: u.abha_link_meta && typeof u.abha_link_meta === 'object' ? u.abha_link_meta : {},
+    letterhead: u.letterhead && typeof u.letterhead === 'object' ? u.letterhead : {},
     createdAt: u.created_at || null,
   };
 }
@@ -1047,6 +1070,9 @@ async function updateUser(id, patch, actor) {
     verification_status: patch.verificationStatus != null ? patch.verificationStatus : user.verification_status,
     verified_at: patch.verifiedAt != null ? patch.verifiedAt : user.verified_at,
     verified_by: patch.verifiedBy != null ? patch.verifiedBy : user.verified_by,
+    letterhead: patch.letterhead != null
+      ? (typeof patch.letterhead === 'object' ? patch.letterhead : user.letterhead || {})
+      : (user.letterhead || {}),
   };
 
   if (usingMemory) {
@@ -1064,7 +1090,7 @@ async function updateUser(id, patch, actor) {
       clinic_name=$20, clinic_address=$21, clinic_maps_url=$22, clinic_lat=$23, clinic_lng=$24,
       medical_stream=$25, hpr_id=$26, verification_meta=$27::jsonb, phone_verified=$28,
       abdm_hpr_verified=$29, abdm_hpr_verified_at=$30, abha_number=$31, abha_address=$32,
-      abha_verified=$33, abha_link_meta=$34::jsonb
+      abha_verified=$33, abha_link_meta=$34::jsonb, letterhead=$35::jsonb
      WHERE id=$1`,
     [
       id, next.name, next.username || null, next.phone || null, next.qualification || null,
@@ -1085,6 +1111,7 @@ async function updateUser(id, patch, actor) {
       next.abha_address || '',
       !!next.abha_verified,
       JSON.stringify(next.abha_link_meta || {}),
+      JSON.stringify(next.letterhead || {}),
     ]
   );
   await audit(actor, 'user.update', { id });
@@ -2581,6 +2608,141 @@ async function logAbdmCallback({ requestId, path, method, meta }) {
   return row;
 }
 
+function mapDoctorMedicine(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    doctorId: row.doctor_id,
+    brandName: row.brand_name || '',
+    genericName: row.generic_name || '',
+    strength: row.strength || '',
+    form: row.form || 'Tab',
+    defaultDosage: row.default_dosage || '',
+    defaultTiming: row.default_timing || '',
+    defaultInstructions: row.default_instructions || '',
+    usageCount: Number(row.usage_count || 0),
+    createdAt: row.created_at || null,
+    updatedAt: row.updated_at || null,
+  };
+}
+
+async function listDoctorMedicines(doctorId) {
+  if (usingMemory) {
+    return mem.doctor_medicines
+      .filter((m) => m.doctor_id === doctorId)
+      .sort((a, b) => Number(b.usage_count || 0) - Number(a.usage_count || 0))
+      .map(mapDoctorMedicine);
+  }
+  const res = await query(
+    `SELECT * FROM doctor_medicines WHERE doctor_id=$1 ORDER BY usage_count DESC, brand_name ASC`,
+    [doctorId]
+  );
+  return res.rows.map(mapDoctorMedicine);
+}
+
+async function upsertDoctorMedicine(doctorId, input) {
+  const brand = String(input.brandName || input.brand_name || input.brand || '').trim();
+  if (!brand) {
+    const err = new Error('brandName is required');
+    err.status = 400;
+    throw err;
+  }
+  const row = {
+    id: input.id || uid('dmed'),
+    doctor_id: doctorId,
+    brand_name: brand,
+    generic_name: String(input.genericName || input.generic_name || input.generic || '').trim(),
+    strength: String(input.strength || '').trim(),
+    form: String(input.form || 'Tab').trim() || 'Tab',
+    default_dosage: String(input.defaultDosage || input.default_dosage || input.defaultDose || '').trim(),
+    default_timing: String(input.defaultTiming || input.default_timing || '').trim(),
+    default_instructions: String(input.defaultInstructions || input.default_instructions || '').trim(),
+    usage_count: Number(input.usageCount || input.usage_count || 0),
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString(),
+  };
+  if (usingMemory) {
+    const i = mem.doctor_medicines.findIndex((m) => m.id === row.id && m.doctor_id === doctorId);
+    if (i >= 0) {
+      mem.doctor_medicines[i] = { ...mem.doctor_medicines[i], ...row, created_at: mem.doctor_medicines[i].created_at };
+      return mapDoctorMedicine(mem.doctor_medicines[i]);
+    }
+    // Dedupe by brand+strength+form
+    const j = mem.doctor_medicines.findIndex((m) =>
+      m.doctor_id === doctorId
+      && String(m.brand_name).toLowerCase() === brand.toLowerCase()
+      && String(m.strength || '') === row.strength
+      && String(m.form || '') === row.form);
+    if (j >= 0) {
+      mem.doctor_medicines[j] = { ...mem.doctor_medicines[j], ...row, id: mem.doctor_medicines[j].id };
+      return mapDoctorMedicine(mem.doctor_medicines[j]);
+    }
+    mem.doctor_medicines.push(row);
+    return mapDoctorMedicine(row);
+  }
+  if (input.id) {
+    await query(
+      `UPDATE doctor_medicines SET
+         brand_name=$3, generic_name=$4, strength=$5, form=$6,
+         default_dosage=$7, default_timing=$8, default_instructions=$9, updated_at=NOW()
+       WHERE id=$1 AND doctor_id=$2`,
+      [row.id, doctorId, row.brand_name, row.generic_name, row.strength, row.form,
+        row.default_dosage, row.default_timing, row.default_instructions]
+    );
+  } else {
+    const existing = await query(
+      `SELECT id FROM doctor_medicines
+       WHERE doctor_id=$1 AND lower(brand_name)=lower($2) AND strength=$3 AND form=$4 LIMIT 1`,
+      [doctorId, brand, row.strength, row.form]
+    );
+    if (existing.rows.length) {
+      row.id = existing.rows[0].id;
+      await query(
+        `UPDATE doctor_medicines SET
+           generic_name=$3, default_dosage=$4, default_timing=$5, default_instructions=$6, updated_at=NOW()
+         WHERE id=$1 AND doctor_id=$2`,
+        [row.id, doctorId, row.generic_name, row.default_dosage, row.default_timing, row.default_instructions]
+      );
+    } else {
+      await query(
+        `INSERT INTO doctor_medicines (
+           id, doctor_id, brand_name, generic_name, strength, form,
+           default_dosage, default_timing, default_instructions, usage_count
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+        [row.id, doctorId, row.brand_name, row.generic_name, row.strength, row.form,
+          row.default_dosage, row.default_timing, row.default_instructions, 0]
+      );
+    }
+  }
+  const res = await query(`SELECT * FROM doctor_medicines WHERE id=$1`, [row.id]);
+  return mapDoctorMedicine(res.rows[0]);
+}
+
+async function bumpDoctorMedicineUsage(doctorId, medicineId) {
+  if (usingMemory) {
+    const m = mem.doctor_medicines.find((x) => x.id === medicineId && x.doctor_id === doctorId);
+    if (m) m.usage_count = Number(m.usage_count || 0) + 1;
+    return mapDoctorMedicine(m);
+  }
+  await query(
+    `UPDATE doctor_medicines SET usage_count = usage_count + 1, updated_at=NOW()
+     WHERE id=$1 AND doctor_id=$2`,
+    [medicineId, doctorId]
+  );
+  const res = await query(`SELECT * FROM doctor_medicines WHERE id=$1`, [medicineId]);
+  return mapDoctorMedicine(res.rows[0]);
+}
+
+async function deleteDoctorMedicine(doctorId, medicineId) {
+  if (usingMemory) {
+    const before = mem.doctor_medicines.length;
+    mem.doctor_medicines = mem.doctor_medicines.filter((m) => !(m.id === medicineId && m.doctor_id === doctorId));
+    return before !== mem.doctor_medicines.length;
+  }
+  const res = await query(`DELETE FROM doctor_medicines WHERE id=$1 AND doctor_id=$2`, [medicineId, doctorId]);
+  return res.rowCount > 0;
+}
+
 async function verifyAndConsumePhoneOtp(phoneE164, otpCode) {
   const latest = await getLatestPhoneOtp(phoneE164);
   if (!latest) {
@@ -2689,6 +2851,10 @@ module.exports = {
   listPayoutsGrouped,
   settleDoctorPayouts,
   listDoctorEarnings,
+  listDoctorMedicines,
+  upsertDoctorMedicine,
+  bumpDoctorMedicineUsage,
+  deleteDoctorMedicine,
   uid,
   bookingRef,
 };

@@ -98,15 +98,24 @@
     const rx = a.prescription;
     if (!rx) return `<div class="pt-fine" style="margin-top:8px">No prescription / clinical notes yet.</div>`;
     const meds = Array.isArray(rx.meds) ? rx.meds : [];
-    return `<details style="margin-top:10px">
-      <summary class="pt-fine"><strong>Doctor's Prescription / Clinical Notes</strong></summary>
+    return `<details style="margin-top:10px" open>
+      <summary class="pt-fine"><strong>Doctor's Prescription</strong></summary>
       <div class="pt-ai-box" style="margin-top:8px">
-        ${rx.diagnosis ? `<div><strong>Dx:</strong> ${esc(rx.diagnosis)}</div>` : ''}
-        ${meds.length ? `<div style="margin-top:6px"><strong>Meds</strong><ul>${meds.map((m) => `<li>${esc(typeof m === 'string' ? m : [m.name, m.dose, m.freq, m.duration].filter(Boolean).join(' · '))}</li>`).join('')}</ul></div>` : ''}
-        ${rx.advice ? `<div style="margin-top:6px"><strong>Advice:</strong> ${esc(rx.advice)}</div>` : ''}
+        <div class="pt-fine" style="margin-bottom:6px"><strong>${esc(a.doctorName || 'Doctor')}</strong>
+          ${a.doctorQualification || a.doctorSpecialization ? ` · ${esc([a.doctorQualification, a.doctorSpecialization].filter(Boolean).join(' · '))}` : ''}
+        </div>
+        ${rx.diagnosis ? `<div><strong>Diagnosis:</strong> ${esc(rx.diagnosis)}</div>` : ''}
+        ${meds.length ? `<div style="margin-top:8px"><strong>Medicines</strong><ol style="margin:6px 0 0;padding-left:18px">${meds.map((m) => {
+          if (typeof m === 'string') return `<li>${esc(m)}</li>`;
+          const line = [m.name, m.strength, m.form].filter(Boolean).join(' ');
+          const dose = m.human || [m.freq, m.meal, m.dur || m.duration].filter(Boolean).join(' · ');
+          return `<li style="margin-bottom:6px"><strong>${esc(line)}</strong><div class="pt-fine">${esc(dose)}</div>${m.instructions ? `<div class="pt-fine">${esc(m.instructions)}</div>` : ''}</li>`;
+        }).join('')}</ol></div>` : ''}
+        ${rx.advice || rx.specialAdvice ? `<div style="margin-top:6px"><strong>Advice:</strong> ${esc(rx.advice || rx.specialAdvice)}</div>` : ''}
         ${rx.notes ? `<div style="margin-top:6px"><strong>Notes:</strong> ${esc(rx.notes)}</div>` : ''}
         ${rx.followUp ? `<div class="pt-fine" style="margin-top:6px">Follow-up: ${esc(rx.followUp)}</div>` : ''}
-        <button class="pt-btn sm secondary" style="margin-top:8px" data-act="print-rx" data-id="${esc(a.id)}">Print / Save</button>
+        <p class="pt-fine" style="margin-top:10px">Facilitated by LavKare · Prescribed independently by the doctor</p>
+        <button class="pt-btn sm secondary" style="margin-top:8px" data-act="print-rx" data-id="${esc(a.id)}">Print / Save PDF</button>
       </div>
     </details>`;
   }
@@ -574,20 +583,33 @@
       const a = S.appointments.find((x) => x.id === el.getAttribute('data-id'));
       const rx = a?.prescription;
       if (!rx) return toast('No prescription');
-      const w = window.open('', '_blank');
-      if (!w) return toast('Allow pop-ups to print');
-      const meds = Array.isArray(rx.meds) ? rx.meds : [];
-      w.document.write(`<!doctype html><html><head><title>Prescription — LavKare</title>
-        <style>body{font-family:system-ui,sans-serif;padding:24px;color:#0f172a} h1{font-size:20px} li{margin:4px 0}</style></head><body>
-        <h1>LavKare prescription</h1>
-        <p>${esc(a.doctorName || 'Doctor')} · ${esc(a.date)} ${esc(a.time)} · Ref ${esc(a.bookingRef || a.id)}</p>
-        <p><strong>Patient:</strong> ${esc(a.patientName || '')}</p>
-        ${rx.diagnosis ? `<p><strong>Diagnosis:</strong> ${esc(rx.diagnosis)}</p>` : ''}
-        <p><strong>Medicines</strong></p><ul>${meds.map((m) => `<li>${esc(typeof m === 'string' ? m : [m.name, m.dose, m.freq, m.duration].filter(Boolean).join(' · '))}</li>`).join('') || '<li>None listed</li>'}</ul>
-        ${rx.advice ? `<p><strong>Advice:</strong> ${esc(rx.advice)}</p>` : ''}
-        ${rx.notes ? `<p><strong>Notes:</strong> ${esc(rx.notes)}</p>` : ''}
-        <script>window.print()</script></body></html>`);
-      w.document.close();
+      const payload = {
+        date: rx.date || a.date || '',
+        consultationId: rx.consultationId || a.bookingRef || a.id,
+        patientName: a.patientName || rx.patientName || '',
+        age: a.age || rx.age,
+        gender: a.gender || rx.gender,
+        chiefComplaint: a.chiefComplaint || rx.chiefComplaint || '',
+        diagnosis: rx.diagnosis || '',
+        meds: Array.isArray(rx.meds) ? rx.meds : [],
+        advice: rx.advice || rx.specialAdvice || '',
+        followUp: rx.followUp || '',
+      };
+      const profile = {
+        name: a.doctorName || 'Doctor',
+        qualification: a.doctorQualification || '',
+        specialization: a.doctorSpecialization || '',
+        regNo: a.doctorRegistration || '',
+        clinicName: a.clinicName || '',
+        clinicAddress: a.clinicAddress || '',
+        letterhead: { logoDataUrl: '/assets/lavkare-logo.png' },
+      };
+      if (window.LavKareRxLetterhead) {
+        const ok = LavKareRxLetterhead.openPrint({ profile, rx: payload });
+        if (!ok) toast('Allow pop-ups to print');
+      } else {
+        toast('Letterhead module unavailable');
+      }
     }
   }
 
