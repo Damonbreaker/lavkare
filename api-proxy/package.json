@@ -1,0 +1,10 @@
+{
+  "name": "lavkare-api-proxy",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Free Cloudflare Worker proxy: api.lavkare.in → Mumbai Cloud Run",
+  "scripts": {
+    "deploy": "wrangler deploy",
+    "dev": "wrangler dev"
+  }
+}

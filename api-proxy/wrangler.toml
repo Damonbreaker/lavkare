@@ -1,0 +1,10 @@
+name = "lavkare-api-proxy"
+main = "src/index.js"
+compatibility_date = "2024-11-12"
+workers_dev = true
+
+# Zone route (works once DNS for api.lavkare.in is proxied through Cloudflare).
+# Prefer Custom Domain when conflicting DNS records are removed — see README.
+[[routes]]
+pattern = "api.lavkare.in/*"
+zone_name = "lavkare.in"
