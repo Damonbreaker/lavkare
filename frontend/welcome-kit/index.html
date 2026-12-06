@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>LavKare — Doctor Welcome Kit</title>
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#F1F5F7">
+<link rel="icon" href="/assets/favicon.png" type="image/png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;600;700;800&family=Noto+Sans+Devanagari:wght@600&display=swap" rel="stylesheet">
+<style>
+  body { margin:0; font-family:"DM Sans",system-ui,sans-serif; background:#F1F5F7; color:#0F172A; }
+  .wrap { max-width:640px; margin:0 auto; padding:20px 16px 48px; }
+  .brand { display:flex; align-items:center; gap:10px; margin-bottom:14px; }
+  .brand img { height:34px; }
+  .card { background:#fff; border-radius:16px; padding:16px; margin-bottom:12px; box-shadow:0 8px 24px rgba(15,23,42,.05); }
+  h1 { margin:0 0 6px; font-size:22px; color:#0A5A63; }
+  .fine { font-size:13px; color:rgba(15,23,42,.7); }
+  .row { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }
+  button, .btn { min-height:44px; border:0; border-radius:12px; padding:0 14px; font:inherit; font-weight:700; background:#0B6E79; color:#fff; cursor:pointer; text-decoration:none; display:inline-flex; align-items:center; }
+  button.secondary { background:#E2E8F0; color:#0F172A; }
+  .err { padding:14px; background:rgba(180,83,9,.1); border-radius:12px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="brand"><img src="/assets/lavkare-logo.png" alt="LavKare"><strong>Welcome Kit</strong></div>
+  <div id="app"><p class="fine">Loading your kit…</p></div>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/qrcode@1.5.4/build/qrcode.min.js"></script>
+<script src="/assets/welcome-kit.js"></script>
+<script>
+(function () {
+  const parts = location.pathname.split('/').filter(Boolean);
+  const token = decodeURIComponent(parts[1] || '');
+  const app = document.getElementById('app');
+  const apiBase = 'https://api.lavkare.in';
+  function esc(s) {
+    return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+  }
+  if (!token || token === 'index.html') {
+    app.innerHTML = '<div class="err">Invalid welcome kit link.</div>';
+    return;
+  }
+  fetch(apiBase + '/api/doctors/welcome-kit/' + encodeURIComponent(token))
+    .then((r) => r.json().then((j) => ({ ok: r.ok, j })))
+    .then(async ({ ok, j }) => {
+      if (!ok || !j.doctor) {
+        app.innerHTML = '<div class="err">This welcome kit link is invalid or expired.</div>';
+        return;
+      }
+      const d = j.doctor;
+      const opts = {
+        doctor: d,
+        profileUrl: d.profileUrl,
+        logoUrl: j.logoUrl || '/assets/lavkare-logo.png',
+        supportWhatsApp: j.supportWhatsApp,
+        supportEmail: j.supportEmail,
+      };
+      const qr = await LavKareWelcomeKit.resolveQr(opts);
+      opts.qrDataUrl = qr;
+      app.innerHTML =
+        '<div class="card"><h1>' + esc(LavKareWelcomeKit.doctorDisplayName(d)) + '</h1>' +
+        '<p class="fine">Download your clinic reception materials anytime. Print on 300–350 GSM for standees and cards.</p>' +
+        '<div style="margin-top:12px">' + LavKareWelcomeKit.previewStandeeFragment(opts, qr) + '</div>' +
+        '<div class="row">' +
+        '<button type="button" data-act="standee">A5 Standee PDF</button>' +
+        '<button type="button" data-act="cards" class="secondary">10× Patient Cards</button>' +
+        '<button type="button" data-act="letter" class="secondary">Welcome letter</button>' +
+        '<button type="button" data-act="qr" class="secondary">QR PNG</button>' +
+        '<a class="btn secondary" href="' + esc(d.profileUrl || '#') + '">Open profile</a>' +
+        '</div></div>';
+      app.addEventListener('click', (e) => {
+        const act = e.target && e.target.getAttribute('data-act');
+        if (act === 'standee') LavKareWelcomeKit.openStandee(opts);
+        if (act === 'cards') LavKareWelcomeKit.openCards(opts);
+        if (act === 'letter') LavKareWelcomeKit.openLetter(opts);
+        if (act === 'qr') LavKareWelcomeKit.downloadQrPng(opts);
+      });
+    })
+    .catch(() => { app.innerHTML = '<div class="err">Could not load welcome kit.</div>'; });
+})();
+</script>
+</body>
+</html>

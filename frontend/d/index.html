@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>LavKare — Doctor profile</title>
+<meta name="description" content="Book a verified LavKare doctor online">
+<meta name="theme-color" content="#F1F5F7">
+<link rel="icon" href="/assets/favicon.png" type="image/png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;600;700;800&family=Noto+Sans+Devanagari:wght@600&display=swap" rel="stylesheet">
+<style>
+  :root { --ink:#0F172A; --teal:#0B6E79; --teal-dark:#0A5A63; --bg:#F1F5F7; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family:"DM Sans",system-ui,sans-serif; background:linear-gradient(180deg,#E8F4F5 0%,var(--bg) 40%,#fff 100%); color:var(--ink); min-height:100vh; }
+  .wrap { max-width:520px; margin:0 auto; padding:20px 16px 48px; }
+  .brand { display:flex; align-items:center; gap:10px; margin-bottom:18px; }
+  .brand img { height:36px; }
+  .card { background:#fff; border-radius:18px; padding:20px; box-shadow:0 10px 30px rgba(15,23,42,.06); }
+  h1 { margin:0 0 6px; font-size:26px; letter-spacing:-.02em; color:var(--teal-dark); }
+  .meta { color:rgba(15,23,42,.72); font-size:14px; line-height:1.45; }
+  .pill { display:inline-block; margin-top:10px; padding:4px 10px; border-radius:999px; background:rgba(11,110,121,.1); color:var(--teal-dark); font-size:12px; font-weight:700; }
+  .btn { display:block; width:100%; margin-top:16px; min-height:48px; border:0; border-radius:14px; background:var(--teal); color:#fff; font:inherit; font-weight:800; cursor:pointer; text-align:center; text-decoration:none; line-height:48px; }
+  .btn.secondary { background:#fff; color:var(--teal-dark); border:1px solid rgba(11,110,121,.3); margin-top:10px; }
+  .err { padding:16px; background:rgba(180,83,9,.1); border-radius:14px; }
+  .hi { font-family:"Noto Sans Devanagari","DM Sans",sans-serif; font-size:13px; color:rgba(15,23,42,.75); margin-top:8px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="brand"><img src="/assets/lavkare-logo.png" alt="LavKare"><strong>LavKare</strong></div>
+  <div id="app"><p class="meta">Loading doctor profile…</p></div>
+</div>
+<script src="/assets/api-client.js"></script>
+<script>
+(function () {
+  const parts = location.pathname.split('/').filter(Boolean);
+  const username = parts[0] === 'd' ? decodeURIComponent(parts[1] || '') : '';
+  const app = document.getElementById('app');
+  function esc(s) {
+    return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+  }
+  if (!username || username === 'index.html') {
+    app.innerHTML = '<div class="err">Doctor profile not found. Open a link like <code>lavkare.in/d/username</code>.</div>';
+    return;
+  }
+  const apiBase = (window.LavKareAPI && LavKareAPI.baseUrl) ? LavKareAPI.baseUrl : 'https://api.lavkare.in';
+  fetch(apiBase + '/api/doctors/public/by-username/' + encodeURIComponent(username))
+    .then((r) => r.json().then((j) => ({ ok: r.ok, j })))
+    .then(({ ok, j }) => {
+      if (!ok || !j.doctor) {
+        app.innerHTML = '<div class="err"><strong>Doctor not available</strong><p>This profile is pending approval or does not exist.</p></div>';
+        return;
+      }
+      const d = j.doctor;
+      document.title = (d.name || 'Doctor') + ' — LavKare';
+      const bookUrl = '/patient/?doctor=' + encodeURIComponent(d.id) + '&username=' + encodeURIComponent(d.username || '');
+      app.innerHTML = '<div class="card">' +
+        '<h1>' + esc(/^dr\.?\s/i.test(d.name || '') ? d.name : ('Dr. ' + (d.name || ''))) + '</h1>' +
+        '<div class="meta">' + esc([d.qualification, d.specialization].filter(Boolean).join(' · ') || '') + '</div>' +
+        '<div class="meta">Reg. No. ' + esc(d.registrationNumber || '—') +
+          (d.registrationCouncil ? (' · ' + esc(d.registrationCouncil)) : '') + '</div>' +
+        (d.clinicName ? ('<div class="meta" style="margin-top:8px"><strong>' + esc(d.clinicName) + '</strong>' +
+          (d.clinicAddress ? ('<br>' + esc(d.clinicAddress)) : '') + '</div>') : '') +
+        '<span class="pill">Online OPD ₹' + esc(d.onlineFee) +
+          (d.inClinicFee ? (' · Clinic ₹' + esc(d.inClinicFee)) : '') + '</span>' +
+        '<p class="hi">ऑनलाइन परामर्श और अपॉइंटमेंट बुक करें</p>' +
+        '<a class="btn" href="' + esc(bookUrl) + '">Book Online OPD</a>' +
+        '<a class="btn secondary" href="/patient/">Open patient app</a>' +
+        '</div>';
+    })
+    .catch(() => {
+      app.innerHTML = '<div class="err">Could not load this doctor profile. Please try again.</div>';
+    });
+})();
+</script>
+</body>
+</html>

@@ -404,6 +404,18 @@ async function migrate() {
   for (const [col, typ] of payoutUserCols) {
     await query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS ${col} ${typ}`);
   }
+  // Welcome kit + doctor rejection reason (approval uses verification_status)
+  const welcomeCols = [
+    ['doctor_rejection_reason', "TEXT DEFAULT ''"],
+    ['welcome_kit_status', "TEXT DEFAULT 'not_generated'"],
+    ['welcome_kit_delivered_at', 'TIMESTAMPTZ'],
+    ['welcome_kit_notes', "TEXT DEFAULT ''"],
+    ['welcome_kit_share_token', 'TEXT'],
+  ];
+  for (const [col, typ] of welcomeCols) {
+    await query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS ${col} ${typ}`);
+  }
+  await query(`CREATE UNIQUE INDEX IF NOT EXISTS users_welcome_kit_token_uq ON users (welcome_kit_share_token) WHERE welcome_kit_share_token IS NOT NULL AND welcome_kit_share_token <> ''`);
   // Per-appointment financial snapshot (immutable after Cashfree settle)
   const feeApptCols = [
     ['gross_amount', 'NUMERIC(12,2)'],
@@ -535,13 +547,36 @@ function publicUser(u, opts = {}) {
     panNumber: payout.panNumber,
     payoutReady: payout.payoutReady,
     feeReady: Number(u.online_fee) > 0,
+    approvalStatus: u.verification_status || (u.role === 'doctor' ? 'pending' : 'approved'),
+    rejectionReason: u.doctor_rejection_reason || '',
+    welcomeKitStatus: u.welcome_kit_status || 'not_generated',
+    welcomeKitDeliveredAt: u.welcome_kit_delivered_at || null,
+    welcomeKitNotes: u.welcome_kit_notes || '',
     createdAt: u.created_at || null,
   };
 }
 
-function publicDoctorCard(u) {
-  const base = publicUser(u);
+function doctorProfilePath(username) {
+  const u = String(username || '').replace(/^@/, '').trim();
+  return u ? `/d/${encodeURIComponent(u)}` : '/patient/';
+}
+
+function doctorPublicBookingUrl(username) {
+  const { FRONTEND_ORIGIN } = require('./config');
+  const origin = String(FRONTEND_ORIGIN || 'https://lavkare.in').replace(/\/$/, '');
+  const u = String(username || '').replace(/^@/, '').trim();
+  return u ? `${origin}/d/${encodeURIComponent(u)}` : `${origin}/patient/`;
+}
+
+function newWelcomeKitToken() {
+  return require('crypto').randomBytes(24).toString('hex');
+}
+
+function publicDoctorCard(u, opts = {}) {
+  const base = publicUser(u, opts);
   const meta = base.verificationMeta || {};
+  const approvalStatus = base.verificationStatus || 'pending';
+  const welcomeStatus = u.welcome_kit_status || 'not_generated';
   return {
     id: base.id,
     username: base.username,
@@ -551,12 +586,24 @@ function publicDoctorCard(u) {
     registrationNumber: base.registrationNumber,
     registrationCouncil: base.registrationCouncil,
     registrationYear: base.registrationYear,
-    verificationStatus: base.verificationStatus,
+    verificationStatus: approvalStatus,
+    approvalStatus,
+    approvedAt: base.verifiedAt,
+    approvedBy: u.verified_by || null,
+    rejectionReason: u.doctor_rejection_reason || '',
     onlineFee: base.onlineFee,
+    clinicFee: base.clinicFee,
     inClinicFee: base.inClinicFee,
+    feeReady: base.feeReady,
     upiId: base.upiId,
     upiQrUrl: base.upiQrUrl,
+    payoutMethod: base.payoutMethod,
+    payoutReady: base.payoutReady,
+    accountHolderName: base.accountHolderName,
+    bankAccountMasked: base.bankAccountMasked,
+    ifscCode: opts.revealPayout ? base.ifscCode : (base.ifscCode || ''),
     phone: base.phone,
+    phoneVerified: base.phoneVerified,
     clinicName: base.clinicName,
     clinicAddress: base.clinicAddress,
     clinicMapsUrl: base.clinicMapsUrl,
@@ -568,6 +615,16 @@ function publicDoctorCard(u) {
     verificationMeta: meta,
     verificationBadges: meta.badges || [],
     lookupUrl: meta.lookup_url || '',
+    profilePath: doctorProfilePath(base.username),
+    profileUrl: doctorPublicBookingUrl(base.username),
+    welcomeKitStatus: welcomeStatus,
+    welcomeKitDeliveredAt: u.welcome_kit_delivered_at || null,
+    welcomeKitNotes: u.welcome_kit_notes || '',
+    welcomeKitShareToken: opts.includeWelcomeToken ? (u.welcome_kit_share_token || '') : undefined,
+    welcomeKitSharePath: (opts.includeWelcomeToken && u.welcome_kit_share_token)
+      ? `/welcome-kit/${u.welcome_kit_share_token}`
+      : undefined,
+    createdAt: base.createdAt,
   };
 }
 
@@ -1086,12 +1143,151 @@ async function createUser(input) {
 
 async function listPendingDoctors() {
   if (usingMemory) {
-    return mem.users.filter((u) => u.role === 'doctor' && u.verification_status === 'pending').map(publicDoctorCard);
+    return mem.users
+      .filter((u) => u.role === 'doctor' && u.verification_status === 'pending')
+      .map((u) => publicDoctorCard(u, { revealPayout: true, includeWelcomeToken: true }));
   }
   const res = await query(
     `SELECT * FROM users WHERE role='doctor' AND verification_status='pending' ORDER BY created_at DESC`
   );
-  return res.rows.map(publicDoctorCard);
+  return res.rows.map((u) => publicDoctorCard(u, { revealPayout: true, includeWelcomeToken: true }));
+}
+
+async function listApprovedDoctorsForCoordinator() {
+  if (usingMemory) {
+    return mem.users
+      .filter((u) => u.role === 'doctor' && u.verification_status === 'approved')
+      .sort((a, b) => String(b.verified_at || b.created_at || '').localeCompare(String(a.verified_at || a.created_at || '')))
+      .map((u) => publicDoctorCard(u, { revealPayout: true, includeWelcomeToken: true }));
+  }
+  const res = await query(
+    `SELECT * FROM users WHERE role='doctor' AND verification_status='approved'
+     ORDER BY COALESCE(verified_at, created_at) DESC NULLS LAST`
+  );
+  return res.rows.map((u) => publicDoctorCard(u, { revealPayout: true, includeWelcomeToken: true }));
+}
+
+async function findDoctorByWelcomeToken(token) {
+  const t = String(token || '').trim();
+  if (!t) return null;
+  if (usingMemory) {
+    return mem.users.find((u) => u.role === 'doctor' && u.welcome_kit_share_token === t) || null;
+  }
+  const res = await query(
+    `SELECT * FROM users WHERE role='doctor' AND welcome_kit_share_token=$1 LIMIT 1`,
+    [t]
+  );
+  return res.rows[0] || null;
+}
+
+/**
+ * Coordinator approve / reject doctor. On approve, unlock Welcome Kit (ready + share token).
+ */
+async function setDoctorApproval(doctorId, { status, reason, actor } = {}) {
+  const user = await findUserById(doctorId);
+  if (!user || user.role !== 'doctor') {
+    const err = new Error('Doctor not found');
+    err.status = 404;
+    throw err;
+  }
+  const nextStatus = String(status || '').toLowerCase();
+  if (!['pending', 'approved', 'rejected'].includes(nextStatus)) {
+    const err = new Error('Invalid approval status');
+    err.status = 400;
+    throw err;
+  }
+  if (nextStatus === 'rejected' && !String(reason || '').trim()) {
+    const err = new Error('Rejection reason is required');
+    err.status = 400;
+    throw err;
+  }
+
+  let token = user.welcome_kit_share_token || '';
+  let welcomeStatus = user.welcome_kit_status || 'not_generated';
+  if (nextStatus === 'approved') {
+    if (!token) token = newWelcomeKitToken();
+    if (!welcomeStatus || welcomeStatus === 'not_generated') welcomeStatus = 'ready';
+  }
+
+  const patch = {
+    verificationStatus: nextStatus,
+    verifiedAt: nextStatus === 'approved' ? new Date().toISOString() : null,
+    verifiedBy: actor?.id || null,
+    doctorRejectionReason: nextStatus === 'rejected' ? String(reason || '').trim() : '',
+    welcomeKitStatus: welcomeStatus,
+    welcomeKitShareToken: token || null,
+  };
+
+  const updated = await updateUser(doctorId, patch, actor);
+  await audit(actor, nextStatus === 'approved' ? 'doctor.approve' : 'doctor.reject', {
+    doctorId,
+    status: nextStatus,
+    welcomeKitStatus: welcomeStatus,
+  });
+  const raw = await findUserById(doctorId);
+  return publicDoctorCard(raw, { revealPayout: true, includeWelcomeToken: true });
+}
+
+async function updateWelcomeKit(doctorId, patch, actor) {
+  const user = await findUserById(doctorId);
+  if (!user || user.role !== 'doctor') {
+    const err = new Error('Doctor not found');
+    err.status = 404;
+    throw err;
+  }
+  if (user.verification_status !== 'approved') {
+    const err = new Error('Welcome Kit is only available for approved doctors');
+    err.status = 400;
+    throw err;
+  }
+  const allowed = ['ready', 'sent_virtually', 'delivered_in_person', 'both'];
+  const status = patch.welcomeKitStatus != null ? String(patch.welcomeKitStatus) : null;
+  if (status && !allowed.includes(status)) {
+    const err = new Error('Invalid welcome_kit_status');
+    err.status = 400;
+    throw err;
+  }
+  let token = user.welcome_kit_share_token || '';
+  if (!token) token = newWelcomeKitToken();
+
+  const next = await updateUser(doctorId, {
+    welcomeKitStatus: status || user.welcome_kit_status || 'ready',
+    welcomeKitNotes: patch.welcomeKitNotes != null ? String(patch.welcomeKitNotes) : undefined,
+    welcomeKitDeliveredAt: (status && status !== 'ready')
+      ? (patch.welcomeKitDeliveredAt || new Date().toISOString())
+      : (patch.welcomeKitDeliveredAt !== undefined ? patch.welcomeKitDeliveredAt : undefined),
+    welcomeKitShareToken: token,
+  }, actor);
+
+  const raw = await findUserById(doctorId);
+  await audit(actor, 'doctor.welcome_kit.update', {
+    doctorId,
+    welcomeKitStatus: raw.welcome_kit_status,
+  });
+  return publicDoctorCard(raw, { revealPayout: true, includeWelcomeToken: true });
+}
+
+function welcomeKitPublicPayload(u) {
+  if (!u || u.role !== 'doctor' || u.verification_status !== 'approved') return null;
+  const { SUPPORT_WHATSAPP, SUPPORT_EMAIL, FRONTEND_ORIGIN } = require('./config');
+  const card = publicDoctorCard(u, { includeWelcomeToken: false });
+  return {
+    doctor: {
+      name: card.name,
+      username: card.username,
+      qualification: card.qualification,
+      specialization: card.specialization,
+      registrationNumber: card.registrationNumber,
+      clinicName: card.clinicName,
+      profileUrl: card.profileUrl,
+      profilePath: card.profilePath,
+    },
+    welcomeKitStatus: card.welcomeKitStatus,
+    supportWhatsApp: SUPPORT_WHATSAPP,
+    supportEmail: SUPPORT_EMAIL,
+    frontendOrigin: String(FRONTEND_ORIGIN || 'https://lavkare.in').replace(/\/$/, ''),
+    logoUrl: `${String(FRONTEND_ORIGIN || 'https://lavkare.in').replace(/\/$/, '')}/assets/lavkare-logo.png`,
+  };
 }
 
 async function findUserById(id) {
@@ -1173,6 +1369,21 @@ async function updateUser(id, patch, actor) {
     letterhead: patch.letterhead != null
       ? (typeof patch.letterhead === 'object' ? patch.letterhead : user.letterhead || {})
       : (user.letterhead || {}),
+    doctor_rejection_reason: patch.doctorRejectionReason != null
+      ? String(patch.doctorRejectionReason)
+      : (user.doctor_rejection_reason || ''),
+    welcome_kit_status: patch.welcomeKitStatus != null
+      ? String(patch.welcomeKitStatus)
+      : (user.welcome_kit_status || 'not_generated'),
+    welcome_kit_notes: patch.welcomeKitNotes != null
+      ? String(patch.welcomeKitNotes)
+      : (user.welcome_kit_notes || ''),
+    welcome_kit_share_token: patch.welcomeKitShareToken != null
+      ? (patch.welcomeKitShareToken || null)
+      : (user.welcome_kit_share_token || null),
+    welcome_kit_delivered_at: patch.welcomeKitDeliveredAt !== undefined
+      ? patch.welcomeKitDeliveredAt
+      : (user.welcome_kit_delivered_at || null),
   };
 
   if (usingMemory) {
@@ -1191,7 +1402,9 @@ async function updateUser(id, patch, actor) {
       medical_stream=$25, hpr_id=$26, verification_meta=$27::jsonb, phone_verified=$28,
       abdm_hpr_verified=$29, abdm_hpr_verified_at=$30, abha_number=$31, abha_address=$32,
       abha_verified=$33, abha_link_meta=$34::jsonb, letterhead=$35::jsonb,
-      payout_method=$36, account_holder_name=$37, bank_account_number=$38, ifsc_code=$39, pan_number=$40
+      payout_method=$36, account_holder_name=$37, bank_account_number=$38, ifsc_code=$39, pan_number=$40,
+      doctor_rejection_reason=$41, welcome_kit_status=$42, welcome_kit_notes=$43,
+      welcome_kit_share_token=$44, welcome_kit_delivered_at=$45
      WHERE id=$1`,
     [
       id, next.name, next.username || null, next.phone || null, next.qualification || null,
@@ -1218,6 +1431,11 @@ async function updateUser(id, patch, actor) {
       next.bank_account_number || '',
       next.ifsc_code || '',
       next.pan_number || '',
+      next.doctor_rejection_reason || '',
+      next.welcome_kit_status || 'not_generated',
+      next.welcome_kit_notes || '',
+      next.welcome_kit_share_token || null,
+      next.welcome_kit_delivered_at || null,
     ]
   );
   await audit(actor, 'user.update', { id });
@@ -3099,6 +3317,12 @@ module.exports = {
   verifyAndConsumePhoneOtp,
   logAbdmCallback,
   listPendingDoctors,
+  listApprovedDoctorsForCoordinator,
+  findDoctorByWelcomeToken,
+  setDoctorApproval,
+  updateWelcomeKit,
+  welcomeKitPublicPayload,
+  doctorPublicBookingUrl,
   publicUser,
   publicDoctorCard,
   listDoctors,

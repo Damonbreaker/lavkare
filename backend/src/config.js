@@ -12,6 +12,8 @@ const VAPID_PUBLIC_KEY = process.env.VAPID_PUBLIC_KEY || '';
 const VAPID_PRIVATE_KEY = process.env.VAPID_PRIVATE_KEY || '';
 const VAPID_SUBJECT = process.env.VAPID_SUBJECT || 'mailto:jatinpratapsingh123@gmail.com';
 const FRONTEND_ORIGIN = process.env.FRONTEND_ORIGIN || 'https://lavkare.in';
+const SUPPORT_WHATSAPP = String(process.env.SUPPORT_WHATSAPP || '919999999999').replace(/\D/g, '');
+const SUPPORT_EMAIL = process.env.SUPPORT_EMAIL || 'hello@lavkare.in';
 const CASHFREE_APP_ID = process.env.CASHFREE_APP_ID || '';
 const CASHFREE_SECRET_KEY = process.env.CASHFREE_SECRET_KEY || '';
 const CASHFREE_ENV = (process.env.CASHFREE_ENV || 'PRODUCTION').toUpperCase();
@@ -84,6 +86,8 @@ module.exports = {
   VAPID_PRIVATE_KEY,
   VAPID_SUBJECT,
   FRONTEND_ORIGIN,
+  SUPPORT_WHATSAPP,
+  SUPPORT_EMAIL,
   CASHFREE_APP_ID,
   CASHFREE_SECRET_KEY,
   CASHFREE_ENV,

@@ -22,8 +22,13 @@
   function uid(p) { return (p || 'id') + '-' + Math.random().toString(36).slice(2, 9); }
 
   const S = {
-    ui: { tab: 'desk', showWalkIn: false },
+    ui: { tab: 'desk', showWalkIn: false, welcomeDoctorId: null },
     pendingDoctors: [],
+    approvedDoctors: [],
+    welcomeKit: null,
+    supportWhatsApp: '',
+    supportEmail: 'hello@lavkare.in',
+    frontendOrigin: 'https://lavkare.in',
     linkedDoctors: [],
     payouts: { doctors: [], totals: { unpaidToDoctors: 0, platformCommission: 0, settled: 0 } },
     shared: {
@@ -131,6 +136,13 @@
         const pending = await LavKareAPI.listPendingDoctors();
         S.pendingDoctors = pending.doctors || [];
       } catch (_) { S.pendingDoctors = []; }
+      try {
+        const approved = await LavKareAPI.listApprovedDoctors();
+        S.approvedDoctors = approved.doctors || [];
+        S.supportWhatsApp = approved.supportWhatsApp || S.supportWhatsApp;
+        S.supportEmail = approved.supportEmail || S.supportEmail;
+        S.frontendOrigin = approved.frontendOrigin || S.frontendOrigin;
+      } catch (_) { S.approvedDoctors = []; }
       const ap = await LavKareAPI.listAppointments();
       if (ap && Array.isArray(ap.appointments)) {
         S.shared.appointments = ap.appointments;
@@ -370,12 +382,18 @@
     return 'https://www.nmc.org.in/information-desk/indian-medical-register/';
   }
 
+  function fmtDateTime(v) {
+    if (!v) return '—';
+    try { return new Date(v).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }); }
+    catch (_) { return String(v); }
+  }
+
   function approvalsView() {
     const list = S.pendingDoctors || [];
     return `
       <p class="co-eyebrow">Registration gate · 3-tier verify</p>
-      <h1 class="co-h1">Doctor Approvals</h1>
-      <p class="co-fine" style="margin-bottom:12px">Review stream, auto-check badges, certificate, and official registry before approving. Rejected doctors cannot use clinical AI or write prescriptions.</p>
+      <h1 class="co-h1">Doctor Applications &amp; Approvals</h1>
+      <p class="co-fine" style="margin-bottom:12px">Doctors stay hidden from patient booking until you approve. Approving unlocks the Welcome Kit panel (print/send when you choose — nothing auto-sends).</p>
       <div class="co-list">${list.length ? list.map((d) => {
         const meta = d.verificationMeta || {};
         const ocr = meta.ocr || {};
@@ -388,11 +406,19 @@
           : '<span class="co-fine">No certificate</span>';
         return `
         <div class="co-card co-stack">
-          <div class="co-between"><strong>${esc(d.name)}</strong><span class="co-pill warn">pending</span></div>
-          <div class="co-fine">@${esc(d.username || '')} · ${esc(d.phone || '')}</div>
-          <div class="co-fine"><strong>Stream:</strong> ${esc(streamLabel(d.medicalStream))} · <strong>Qual:</strong> ${esc(d.qualification || '—')}</div>
-          <div class="co-fine"><strong>Reg No:</strong> ${esc(d.registrationNumber || '—')} · <strong>Council:</strong> ${esc(d.registrationCouncil || '—')}${d.registrationYear ? ` · <strong>Year:</strong> ${esc(d.registrationYear)}` : ''}</div>
-          <div class="co-fine"><strong>HPR ID:</strong> ${esc(d.hprId || '—')} · Spec: ${esc(d.specialization || '—')}</div>
+          <div class="co-between"><strong>${esc(d.name)}</strong><span class="co-pill warn">${esc(d.approvalStatus || d.verificationStatus || 'pending')}</span></div>
+          <div class="co-fine">@${esc(d.username || '')} · ${esc(d.phone || '—')}
+            ${d.phoneVerified ? '<span class="co-pill ok">WhatsApp verified</span>' : '<span class="co-pill warn">Mobile unverified</span>'}
+          </div>
+          <div class="co-fine"><strong>Qual:</strong> ${esc(d.qualification || '—')} · <strong>Spec:</strong> ${esc(d.specialization || '—')}</div>
+          <div class="co-fine"><strong>NMC / State Reg:</strong> ${esc(d.registrationNumber || '—')} · ${esc(d.registrationCouncil || '—')}${d.registrationYear ? ` · ${esc(d.registrationYear)}` : ''}</div>
+          <div class="co-fine"><strong>HPR ID:</strong> ${esc(d.hprId || '—')} · <strong>Clinic:</strong> ${esc(d.clinicName || '—')}</div>
+          <div class="co-fine"><strong>OPD fee:</strong> Online ₹${esc(d.onlineFee != null ? d.onlineFee : '—')}
+            ${d.clinicFee || d.inClinicFee ? ` · Clinic ₹${esc(d.clinicFee || d.inClinicFee)}` : ''}
+            · <strong>Payout:</strong> ${d.payoutReady ? '<span class="co-pill ok">Ready</span>' : '<span class="co-pill warn">Incomplete</span>'}
+            (${esc(d.payoutMethod || 'upi')}${d.upiId ? ` · ${esc(d.upiId)}` : ''})
+          </div>
+          <div class="co-fine"><strong>Registered:</strong> ${esc(fmtDateTime(d.createdAt))} · Stream ${esc(streamLabel(d.medicalStream))}</div>
           <div class="co-row" style="flex-wrap:wrap;gap:6px;margin:4px 0">${badgeHtml(badges)}</div>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
             <div class="co-fine" style="background:rgba(15,23,42,.03);padding:8px;border-radius:10px">
@@ -415,14 +441,85 @@
             ${certBtn}
             <a class="co-btn sm secondary" href="${esc(lookup)}" target="_blank" rel="noopener">Official Registry Lookup</a>
             <button class="co-btn sm secondary" data-act="rerun-verify" data-id="${esc(d.id)}">Re-run Auto-Check</button>
-            <button class="co-btn sm" data-act="approve-doc" data-id="${esc(d.id)}">Approve</button>
-            <button class="co-btn sm secondary" data-act="reject-doc" data-id="${esc(d.id)}">Reject</button>
+            <button class="co-btn sm" data-act="approve-doc" data-id="${esc(d.id)}">Approve Doctor</button>
+            <button class="co-btn sm secondary" data-act="reject-doc" data-id="${esc(d.id)}">Reject (with reason)</button>
           </div>
         </div>`;
       }).join('') : '<div class="co-card"><p class="co-fine" style="margin:0">No doctors awaiting approval.</p></div>'}
       </div>
       ${complianceFooter()}
     `;
+  }
+
+  function welcomeKitStatusLabel(st) {
+    const map = {
+      not_generated: 'Not generated',
+      ready: 'Ready',
+      sent_virtually: 'Sent virtually',
+      delivered_in_person: 'Delivered in person',
+      both: 'Both',
+    };
+    return map[String(st || '')] || (st || '—');
+  }
+
+  function welcomeKitsView() {
+    const docs = S.approvedDoctors || [];
+    const openId = S.ui.welcomeDoctorId;
+    const kit = S.welcomeKit;
+    return `
+      <p class="co-eyebrow">Print · hand over · or send virtually</p>
+      <h1 class="co-h1">Doctor Welcome Kits</h1>
+      <p class="co-fine" style="margin-bottom:12px">Unlocked only after approval. Generate A5 standee, patient cards, welcome letter, and high-res QR — then mark delivery status.</p>
+      <div class="co-list">${docs.length ? docs.map((d) => `
+        <div class="co-card co-stack">
+          <div class="co-between">
+            <strong>${esc(d.name)}</strong>
+            <span class="co-pill ${d.welcomeKitStatus === 'ready' ? 'warn' : 'ok'}">${esc(welcomeKitStatusLabel(d.welcomeKitStatus))}</span>
+          </div>
+          <div class="co-fine">@${esc(d.username || '')} · ${esc(d.profileUrl || '')}</div>
+          <div class="co-fine">Approved ${esc(fmtDateTime(d.approvedAt || d.verifiedAt))} · OPD ₹${esc(d.onlineFee)}</div>
+          <button class="co-btn sm" data-act="open-welcome-kit" data-id="${esc(d.id)}">${openId === d.id ? 'Refresh kit panel' : 'Open Welcome Kit'}</button>
+          ${openId === d.id && kit && kit.doctor && kit.doctor.id === d.id ? welcomeKitPanelHTML(kit) : ''}
+        </div>`).join('') : '<div class="co-card"><p class="co-fine" style="margin:0">No approved doctors yet. Approve an application to unlock a Welcome Kit.</p></div>'}
+      </div>
+      ${complianceFooter()}
+    `;
+  }
+
+  function welcomeKitPanelHTML(kit) {
+    const d = kit.doctor || {};
+    const preview = kit._previewHtml || '<p class="co-fine">Generating preview…</p>';
+    return `
+      <div class="co-card" style="background:rgba(11,110,121,.04);margin-top:8px">
+        <div class="co-between"><strong>Welcome Kit panel</strong><button class="co-btn sm secondary" data-act="close-welcome-kit" type="button">Close</button></div>
+        <div style="margin:12px 0">${preview}</div>
+        <div class="co-row" style="flex-wrap:wrap;gap:8px">
+          <button class="co-btn sm" data-act="wk-standee" data-id="${esc(d.id)}">Download A5 Standee PDF</button>
+          <button class="co-btn sm secondary" data-act="wk-cards" data-id="${esc(d.id)}">Download 10× Patient Cards PDF</button>
+          <button class="co-btn sm secondary" data-act="wk-letter" data-id="${esc(d.id)}">Download Welcome &amp; Quick-Start PDF</button>
+          <button class="co-btn sm secondary" data-act="wk-qr" data-id="${esc(d.id)}">Download High-Res QR PNG</button>
+          <button class="co-btn sm secondary" data-act="wk-zip" data-id="${esc(d.id)}">Download All (ZIP)</button>
+        </div>
+        <h3 class="co-h2" style="margin:14px 0 8px">Virtual send</h3>
+        <div class="co-row" style="flex-wrap:wrap;gap:8px">
+          <button class="co-btn sm secondary" data-act="wk-copy-wa" data-id="${esc(d.id)}">Copy WhatsApp Welcome Message</button>
+          <a class="co-btn sm" data-act="wk-open-wa" data-id="${esc(d.id)}" href="${esc(kit._waUrl || '#')}" target="_blank" rel="noopener">Open in WhatsApp</a>
+          <button class="co-btn sm secondary" data-act="wk-copy-link" data-id="${esc(d.id)}">Copy Virtual Kit Link</button>
+        </div>
+        <h3 class="co-h2" style="margin:14px 0 8px">Delivery status</h3>
+        <div class="co-grid2">
+          <div class="co-field"><label>Status</label>
+            <select id="wkStatus">
+              ${['ready', 'sent_virtually', 'delivered_in_person', 'both'].map((s) =>
+                `<option value="${s}" ${d.welcomeKitStatus === s ? 'selected' : ''}>${esc(welcomeKitStatusLabel(s))}</option>`).join('')}
+            </select>
+          </div>
+          <div class="co-field"><label>Notes</label>
+            <input id="wkNotes" value="${esc(d.welcomeKitNotes || '')}" placeholder="Handed acrylic stand at clinic">
+          </div>
+        </div>
+        <button class="co-btn sm" data-act="wk-save-status" data-id="${esc(d.id)}">Save delivery status</button>
+      </div>`;
   }
 
   function complianceFooter() {
@@ -647,6 +744,7 @@
           <nav class="co-rail">
             ${navBtn('desk','Desk',icon('desk'))}
             ${navBtn('approvals','Approvals',icon('approve'))}
+            ${navBtn('kits','Welcome Kits',icon('approve'))}
             ${navBtn('requests','Requests',icon('req'))}
             ${navBtn('payouts','Payouts',icon('pay'))}
             ${navBtn('slots','Slots',icon('slot'))}
@@ -655,15 +753,17 @@
             <section class="co-scroll">
               ${S.ui.tab === 'desk' ? liveDeskView()
                 : S.ui.tab === 'approvals' ? approvalsView()
-                  : S.ui.tab === 'requests' ? requestsView()
-                    : S.ui.tab === 'payouts' ? payoutsView()
-                      : slotsView()}
+                  : S.ui.tab === 'kits' ? welcomeKitsView()
+                    : S.ui.tab === 'requests' ? requestsView()
+                      : S.ui.tab === 'payouts' ? payoutsView()
+                        : slotsView()}
             </section>
           </main>
         </div>
         <nav class="co-bottom">
           ${navBtn('desk','Desk',icon('desk'))}
           ${navBtn('approvals','Approvals',icon('approve'))}
+          ${navBtn('kits','Kits',icon('approve'))}
           ${navBtn('requests','Requests',icon('req'))}
           ${navBtn('payouts','Payouts',icon('pay'))}
           ${navBtn('slots','Slots',icon('slot'))}
@@ -671,6 +771,145 @@
       </div>
       <div class="co-toast" id="coToast"></div>
     `;
+  }
+
+  async function loadWelcomeKit(doctorId) {
+    if (!window.LavKareAPI) return;
+    try {
+      const kit = await LavKareAPI.getDoctorWelcomeKit(doctorId);
+      const opts = {
+        doctor: kit.doctor,
+        profileUrl: kit.profileUrl || (kit.doctor && kit.doctor.profileUrl),
+        logoUrl: kit.logoUrl || '/assets/lavkare-logo.png',
+        supportWhatsApp: kit.supportWhatsApp || S.supportWhatsApp,
+        supportEmail: kit.supportEmail || S.supportEmail,
+        shareUrl: kit.shareUrl,
+        qrPngUrl: '',
+      };
+      if (kit.doctor && kit.doctor.welcomeKitShareToken) {
+        opts.qrPngUrl = `${LavKareAPI.baseUrl || 'https://api.lavkare.in'}/api/doctors/${encodeURIComponent(doctorId)}/welcome-kit/qr.png?token=${encodeURIComponent(kit.doctor.welcomeKitShareToken)}`;
+      }
+      let qrDataUrl = '';
+      try {
+        qrDataUrl = await LavKareWelcomeKit.resolveQr(opts);
+      } catch (_) {
+        if (kit.doctor && kit.doctor.welcomeKitShareToken) {
+          qrDataUrl = `${LavKareAPI.baseUrl || 'https://api.lavkare.in'}/api/doctors/${encodeURIComponent(doctorId)}/welcome-kit/qr.png?token=${encodeURIComponent(kit.doctor.welcomeKitShareToken)}`;
+        }
+      }
+      opts.qrDataUrl = qrDataUrl;
+      const msg = LavKareWelcomeKit.whatsAppMessage({
+        doctor: kit.doctor,
+        profileUrl: opts.profileUrl,
+        shareUrl: kit.shareUrl,
+      });
+      S.welcomeKit = {
+        ...kit,
+        _opts: opts,
+        _previewHtml: LavKareWelcomeKit.previewStandeeFragment(opts, qrDataUrl),
+        _waMessage: msg,
+        _waUrl: LavKareWelcomeKit.waMeUrl(kit.doctor && kit.doctor.phone, msg),
+      };
+      // sync list card status
+      S.approvedDoctors = (S.approvedDoctors || []).map((d) => (d.id === doctorId ? { ...d, ...kit.doctor } : d));
+    } catch (err) {
+      toast(err.message || 'Could not load Welcome Kit');
+      S.welcomeKit = null;
+    }
+  }
+
+  function handleWelcomeKitAction(act, doctorId) {
+    const kit = S.welcomeKit;
+    if (!kit || !kit._opts || (kit.doctor && kit.doctor.id !== doctorId)) {
+      return toast('Open the Welcome Kit panel first');
+    }
+    const opts = kit._opts;
+    if (act === 'wk-standee') {
+      LavKareWelcomeKit.openStandee(opts).catch((e) => toast(e.message || 'Standee failed'));
+      return;
+    }
+    if (act === 'wk-cards') {
+      LavKareWelcomeKit.openCards(opts).catch((e) => toast(e.message || 'Cards failed'));
+      return;
+    }
+    if (act === 'wk-letter') {
+      LavKareWelcomeKit.openLetter(opts).catch((e) => toast(e.message || 'Letter failed'));
+      return;
+    }
+    if (act === 'wk-qr') {
+      LavKareWelcomeKit.downloadQrPng(opts).catch((e) => toast(e.message || 'QR download failed'));
+      return;
+    }
+    if (act === 'wk-copy-wa') {
+      const text = kit._waMessage || '';
+      if (navigator.clipboard) navigator.clipboard.writeText(text).then(() => toast('WhatsApp message copied')).catch(() => toast(text));
+      else toast(text);
+      return;
+    }
+    if (act === 'wk-copy-link') {
+      const link = kit.shareUrl || '';
+      if (navigator.clipboard) navigator.clipboard.writeText(link).then(() => toast('Virtual kit link copied')).catch(() => toast(link));
+      else toast(link);
+      return;
+    }
+    if (act === 'wk-save-status') {
+      const statusEl = document.getElementById('wkStatus');
+      const notesEl = document.getElementById('wkNotes');
+      const status = statusEl ? statusEl.value : 'ready';
+      const notes = notesEl ? notesEl.value : '';
+      (async () => {
+        try {
+          const res = await LavKareAPI.updateDoctorWelcomeKit(doctorId, {
+            welcomeKitStatus: status,
+            welcomeKitNotes: notes,
+          });
+          S.approvedDoctors = (S.approvedDoctors || []).map((d) => (d.id === doctorId ? { ...d, ...res.doctor } : d));
+          await loadWelcomeKit(doctorId);
+          toast('Delivery status saved');
+          render();
+        } catch (err) {
+          toast(err.message || 'Save failed');
+        }
+      })();
+      return;
+    }
+    if (act === 'wk-zip') {
+      (async () => {
+        if (!window.JSZip) return toast('ZIP library not loaded');
+        try {
+          const zip = new JSZip();
+          const qr = opts.qrDataUrl || await LavKareWelcomeKit.resolveQr(opts);
+          const standee = (await fetch(qr).then(() => null), null);
+          void standee;
+          // Store printable HTML + QR PNG (coordinator prints HTML → Save as PDF)
+          const folder = `lavkare-welcome-${(opts.doctor && opts.doctor.username) || doctorId}`;
+          // Rebuild HTML strings via open helpers' templates by calling internal paths
+          const qrOnly = qr.startsWith('data:') ? qr.split(',')[1] : null;
+          if (qrOnly) zip.file(`${folder}/qr.png`, qrOnly, { base64: true });
+          else if (kit.doctor && kit.doctor.welcomeKitShareToken) {
+            const buf = await fetch(`${LavKareAPI.baseUrl || 'https://api.lavkare.in'}/api/doctors/${encodeURIComponent(doctorId)}/welcome-kit/qr.png?token=${encodeURIComponent(kit.doctor.welcomeKitShareToken)}`).then((r) => r.arrayBuffer());
+            zip.file(`${folder}/qr.png`, buf);
+          }
+          // Lightweight readme pointing to print buttons / share page
+          zip.file(`${folder}/README.txt`,
+            `LavKare Welcome Kit for ${opts.doctor && opts.doctor.name}\n` +
+            `Profile: ${opts.profileUrl}\n` +
+            `Virtual kit: ${kit.shareUrl}\n` +
+            `Open the coordinator Welcome Kit panel and use Print/Save PDF for A5 standee, cards, and letter.\n` +
+            `qr.png is included for acrylic / UV print vendors.\n`
+          );
+          const blob = await zip.generateAsync({ type: 'blob' });
+          const a = document.createElement('a');
+          a.href = URL.createObjectURL(blob);
+          a.download = `${folder}.zip`;
+          a.click();
+          URL.revokeObjectURL(a.href);
+          toast('ZIP downloaded (QR + instructions)');
+        } catch (err) {
+          toast(err.message || 'ZIP failed');
+        }
+      })();
+    }
   }
 
   function approveAndLock(req) {
@@ -802,16 +1041,46 @@
     }
     if (act === 'approve-doc' || act === 'reject-doc') {
       const status = act === 'approve-doc' ? 'approved' : 'rejected';
+      let reason = '';
+      if (status === 'rejected') {
+        reason = prompt('Rejection reason (required — shared with ops notes)', '');
+        if (!reason || !String(reason).trim()) return toast('Rejection reason required');
+      }
       (async () => {
         try {
-          await LavKareAPI.verifyDoctor(id, status);
+          const res = await LavKareAPI.verifyDoctor(id, status, reason);
           S.pendingDoctors = (S.pendingDoctors || []).filter((d) => d.id !== id);
-          toast(status === 'approved' ? 'Doctor approved' : 'Doctor rejected');
+          if (status === 'approved' && res.doctor) {
+            S.approvedDoctors = [res.doctor, ...(S.approvedDoctors || []).filter((x) => x.id !== id)];
+            S.ui.tab = 'kits';
+            S.ui.welcomeDoctorId = id;
+            await loadWelcomeKit(id);
+            toast('Doctor approved — Welcome Kit unlocked');
+          } else {
+            toast('Doctor rejected');
+          }
           render();
         } catch (err) {
           toast(err.message || 'Verification failed');
         }
       })();
+      return;
+    }
+    if (act === 'open-welcome-kit') {
+      S.ui.welcomeDoctorId = id;
+      S.ui.tab = 'kits';
+      loadWelcomeKit(id).then(() => render());
+      return;
+    }
+    if (act === 'close-welcome-kit') {
+      S.ui.welcomeDoctorId = null;
+      S.welcomeKit = null;
+      render();
+      return;
+    }
+    if (act === 'wk-standee' || act === 'wk-cards' || act === 'wk-letter' || act === 'wk-qr' || act === 'wk-zip'
+      || act === 'wk-copy-wa' || act === 'wk-copy-link' || act === 'wk-save-status') {
+      handleWelcomeKitAction(act, id);
       return;
     }
     if (act === 'share-slot-status') {

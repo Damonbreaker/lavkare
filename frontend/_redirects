@@ -18,3 +18,7 @@
 /disclaimer  /telemedicine-disclaimer.html  301
 /join        /join/         301
 /join/*      /join/index.html  200
+/d           /patient/      302
+/d/:username /d/index.html  200
+/welcome-kit /welcome-kit/index.html  302
+/welcome-kit/:token /welcome-kit/index.html  200

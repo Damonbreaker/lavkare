@@ -177,6 +177,16 @@
       S.abdmSandbox = cfg.abdmSandbox !== false;
       S.abdmConfigured = !!cfg.abdmConfigured;
       S.abhaInput = me.user?.abhaAddress || me.user?.abhaNumber || S.abhaInput || '';
+      try {
+        const qs = new URLSearchParams(location.search || '');
+        const deepDoctor = qs.get('doctor') || '';
+        const deepUser = qs.get('username') || '';
+        if (deepDoctor && S.doctors.some((d) => d.id === deepDoctor)) S.book.doctorId = deepDoctor;
+        else if (deepUser) {
+          const match = S.doctors.find((d) => String(d.username || '').toLowerCase() === String(deepUser).toLowerCase());
+          if (match) S.book.doctorId = match.id;
+        }
+      } catch (_) {}
       if (!S.book.doctorId && S.doctors[0]) S.book.doctorId = S.doctors[0].id;
       S.error = '';
     } catch (e) {

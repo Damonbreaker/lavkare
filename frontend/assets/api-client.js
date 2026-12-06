@@ -112,7 +112,23 @@
       return this.request('/api/doctors' + (all ? '?all=1' : ''));
     },
     listPendingDoctors() { return this.request('/api/doctors/pending'); },
+    listApprovedDoctors() { return this.request('/api/doctors/approved'); },
     getDoctor(id) { return this.request('/api/doctors/' + encodeURIComponent(id)); },
+    getDoctorWelcomeKit(id) {
+      return this.request('/api/doctors/' + encodeURIComponent(id) + '/welcome-kit');
+    },
+    updateDoctorWelcomeKit(id, body) {
+      return this.request('/api/doctors/' + encodeURIComponent(id) + '/welcome-kit', {
+        method: 'PATCH',
+        body,
+      });
+    },
+    getPublicDoctorByUsername(username) {
+      return this.request('/api/doctors/public/by-username/' + encodeURIComponent(username));
+    },
+    getWelcomeKitByToken(token) {
+      return this.request('/api/doctors/welcome-kit/' + encodeURIComponent(token));
+    },
     linkCoordinator(username) {
       return this.request('/api/doctors/me/coordinators', { method: 'POST', body: { username } });
     },
@@ -121,9 +137,10 @@
       return this.request('/api/doctors/me/self-coordinator', { method: 'POST', body: { enabled: !!enabled } });
     },
     listLinkedDoctors() { return this.request('/api/doctors/linked/mine'); },
-    verifyDoctor(id, status) {
+    verifyDoctor(id, status, reason) {
       return this.request('/api/doctors/' + encodeURIComponent(id) + '/verify', {
-        method: 'PATCH', body: { status },
+        method: 'PATCH',
+        body: { status, reason: reason || undefined, approval_status: status },
       });
     },
 
