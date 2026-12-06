@@ -1,9 +1,9 @@
 /**
- * LavKare prescription letterhead — Calm Clinical Luxury (A4 print → PDF).
- * Doctor-first hierarchy; LavKare logo mark only (never the prescriber).
+ * LavKare prescription letterhead — Calm Clinical Luxury (A4 HTML/CSS → PDF).
+ * Doctor-first hierarchy; embedded LavKare logo mark only (never the prescriber).
  */
 (function (root) {
-  const BRAND = {
+  const BRAND = (root.LavKareBrand && root.LavKareBrand.COLORS) || {
     teal: '#0D5C5C',
     accent: '#0EA5A4',
     ink: '#0F172A',
@@ -17,6 +17,15 @@
     return String(s ?? '').replace(/[&<>"']/g, (c) => (
       { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
     ));
+  }
+
+  function brandLogo(opts, lh) {
+    if (opts && (opts.logoDataUrl || opts.logoUrl)) return opts.logoDataUrl || opts.logoUrl;
+    if (lh && lh.logoDataUrl && String(lh.logoDataUrl).includes('data:')) return lh.logoDataUrl;
+    if (root.LavKareBrand && typeof root.LavKareBrand.logoUrl === 'function') {
+      return root.LavKareBrand.logoUrl(opts || {});
+    }
+    return '/assets/lavkare-logo-print.png';
   }
 
   function hasCustomLetterhead(lh) {
@@ -33,7 +42,6 @@
   function clinicLines(profile) {
     const name = String(profile.clinicName || '').trim();
     const addr = String(profile.clinicAddress || '').trim();
-    // Never invent "LavKare Verified Clinic" or other filler
     if (/verified\s*clinic/i.test(name) || /^lavkare$/i.test(name)) return [];
     const out = [];
     if (name) out.push(name);
@@ -72,6 +80,12 @@
     }).join('') || `<tr><td colspan="4" class="rx-empty">No medicines prescribed</td></tr>`;
 
     return `<table class="rx-table">
+      <colgroup>
+        <col class="rx-col-num">
+        <col class="rx-col-med">
+        <col class="rx-col-dose">
+        <col class="rx-col-notes">
+      </colgroup>
       <thead><tr><th class="rx-col-num">#</th><th class="rx-col-med">Medicine</th><th class="rx-col-dose">Dosage &amp; Timing</th><th class="rx-col-notes">Notes</th></tr></thead>
       <tbody>${rows}</tbody>
     </table>`;
@@ -98,31 +112,30 @@
    * @param {object} opts
    * @param {object} opts.profile
    * @param {object} opts.rx
-   * @param {string} [opts.followUpQrUrl] data-URL or absolute URL for booking QR
+   * @param {string} [opts.followUpQrUrl]
    */
   function renderHTML(opts) {
     const profile = opts.profile || {};
     const lh = Object.assign({}, profile.letterhead || {}, opts.letterhead || {});
     const rx = opts.rx || {};
     const custom = hasCustomLetterhead(lh);
-    const topPad = Number(lh.topMarginPx != null ? lh.topMarginPx : (custom ? 120 : 20));
-    const bottomPad = Number(lh.bottomMarginPx != null ? lh.bottomMarginPx : (custom ? 80 : 20));
+    const topPad = Number(lh.topMarginPx != null ? lh.topMarginPx : (custom ? 120 : 8));
+    const bottomPad = Number(lh.bottomMarginPx != null ? lh.bottomMarginPx : (custom ? 80 : 8));
     const banner = lh.customImageDataUrl || lh.headerBannerDataUrl || '';
-    const logo = (custom && !banner && lh.logoDataUrl)
-      ? lh.logoDataUrl
-      : '/assets/lavkare-logo.png';
+    const logo = brandLogo(opts, custom ? lh : null);
     const signName = doctorDisplayName({ name: lh.signatureName || profile.name });
     const regOnly = profile.regNo || profile.registrationNumber || '';
     const qrSrc = opts.followUpQrUrl || opts.qrDataUrl || lh.followUpQrUrl || '';
+    const hideActions = !!(opts && opts.hideActions);
 
     const header = custom && banner
       ? `<div class="rx-custom-banner" style="background-image:url('${esc(banner)}')"></div>
          <div class="rx-header custom-overlay">
-           <div class="rx-header-doc"><div class="rx-accent"></div><div>${doctorBlock(profile)}</div></div>
+           <div class="rx-header-doc"><div class="rx-accent" aria-hidden="true"></div><div>${doctorBlock(profile)}</div></div>
            <img class="rx-logo" src="${esc(logo)}" alt="LavKare">
          </div>`
       : `<div class="rx-header">
-           <div class="rx-header-doc"><div class="rx-accent"></div><div>${doctorBlock(profile)}</div></div>
+           <div class="rx-header-doc"><div class="rx-accent" aria-hidden="true"></div><div>${doctorBlock(profile)}</div></div>
            <img class="rx-logo" src="${esc(logo)}" alt="LavKare">
          </div>`;
 
@@ -139,7 +152,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <style>
-  @page { size: A4; margin: 12mm; }
+  @page { size: A4; margin: 10mm 12mm; }
   :root {
     --teal: ${BRAND.teal};
     --accent: ${BRAND.accent};
@@ -150,70 +163,117 @@
     --zebra: ${BRAND.zebra};
   }
   * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
   body {
-    margin: 0;
     font-family: "Plus Jakarta Sans", Inter, system-ui, sans-serif;
     color: var(--ink);
     background: #fff;
-    font-size: 12.5px;
-    line-height: 1.45;
+    font-size: 12px;
+    line-height: 1.4;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
   }
-  .rx-sheet { max-width: 800px; margin: 0 auto; padding: ${topPad}px 8px ${bottomPad}px; }
+  .rx-sheet {
+    width: 100%;
+    max-width: 186mm;
+    min-height: 277mm;
+    margin: 0 auto;
+    padding: ${topPad}px 0 ${bottomPad}px;
+    display: flex;
+    flex-direction: column;
+    page-break-inside: avoid;
+  }
   .rx-header {
-    display: flex; justify-content: space-between; align-items: flex-start; gap: 16px;
-    padding-bottom: 14px; margin-bottom: 14px; border-bottom: 1px solid var(--hairline);
+    display: flex; justify-content: space-between; align-items: flex-start; gap: 14px;
+    padding-bottom: 10px; margin-bottom: 10px; border-bottom: 1px solid var(--hairline);
+    flex: 0 0 auto;
   }
-  .rx-header-doc { display: flex; gap: 12px; align-items: stretch; min-width: 0; flex: 1; }
-  .rx-accent { width: 4px; border-radius: 4px; background: linear-gradient(180deg, var(--teal), var(--accent)); flex: 0 0 auto; }
-  .rx-logo { height: 40px; width: auto; object-fit: contain; flex: 0 0 auto; margin-top: 2px; }
-  .rx-doc-name { font-size: 20px; font-weight: 800; color: var(--teal); letter-spacing: -.02em; line-height: 1.2; }
-  .rx-doc-meta { font-size: 12px; color: var(--slate); margin-top: 2px; }
+  .rx-header-doc { display: flex; gap: 10px; align-items: stretch; min-width: 0; flex: 1; }
+  .rx-accent {
+    width: 3.5px; border-radius: 4px;
+    background: linear-gradient(180deg, var(--teal), var(--accent));
+    flex: 0 0 auto;
+  }
+  .rx-logo {
+    height: 34px; width: auto; max-width: 42mm;
+    object-fit: contain; flex: 0 0 auto; margin-top: 2px; display: block;
+  }
+  .rx-doc-name {
+    font-size: 19px; font-weight: 800; color: var(--teal);
+    letter-spacing: -.02em; line-height: 1.15;
+  }
+  .rx-doc-meta { font-size: 11.5px; color: var(--slate); margin-top: 2px; }
   .rx-custom-banner {
-    height: 96px; background-size: cover; background-position: center top;
-    border-radius: 10px; margin-bottom: 12px; border: 1px solid var(--hairline);
+    height: 88px; background-size: cover; background-position: center top;
+    border-radius: 10px; margin-bottom: 10px; border: 1px solid var(--hairline);
   }
   .rx-visit {
-    display: grid; grid-template-columns: 1.4fr 0.8fr 0.9fr 1fr; gap: 10px;
-    background: var(--mint); border-radius: 12px; padding: 12px 14px; margin-bottom: 14px;
+    display: grid;
+    grid-template-columns: minmax(0,1.35fr) minmax(0,0.75fr) minmax(0,0.85fr) minmax(0,1.05fr);
+    gap: 8px;
+    background: var(--mint);
+    border-radius: 10px;
+    padding: 10px 12px;
+    margin-bottom: 12px;
+    flex: 0 0 auto;
   }
-  .rx-visit span { display: block; font-size: 10px; font-weight: 600; color: var(--slate); text-transform: uppercase; letter-spacing: .04em; margin-bottom: 2px; }
-  .rx-visit strong { font-size: 13px; font-weight: 700; color: var(--ink); word-break: break-word; }
-  .rx-clinical { margin-bottom: 8px; }
-  .rx-clinical p { margin: 0 0 6px; }
+  .rx-visit > div { min-width: 0; }
+  .rx-visit span {
+    display: block; font-size: 9.5px; font-weight: 600; color: var(--slate);
+    text-transform: uppercase; letter-spacing: .04em; margin-bottom: 2px;
+  }
+  .rx-visit strong {
+    font-size: 12.5px; font-weight: 700; color: var(--ink);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block;
+  }
+  .rx-visit .rx-id strong,
+  .rx-visit .rx-date strong { white-space: nowrap; }
+  .rx-clinical { margin-bottom: 6px; flex: 0 0 auto; }
+  .rx-clinical p { margin: 0 0 5px; }
   .rx-label { font-weight: 700; color: var(--teal); }
   .rx-rx {
-    display: inline-flex; align-items: center; gap: 8px; margin: 14px 0 8px;
-    font-size: 18px; font-weight: 800; color: var(--teal); letter-spacing: -.01em;
+    margin: 10px 0 6px;
+    font-size: 17px; font-weight: 800; color: var(--teal);
+    letter-spacing: -.01em; line-height: 1;
+    flex: 0 0 auto;
   }
-  .rx-rx::before {
-    content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--accent);
+  .rx-table {
+    width: 100%; border-collapse: collapse; margin: 0 0 10px;
+    table-layout: fixed; flex: 0 0 auto;
   }
-  .rx-table { width: 100%; border-collapse: collapse; margin: 0 0 14px; table-layout: fixed; }
+  .rx-table col.rx-col-num { width: 5%; }
+  .rx-table col.rx-col-med { width: 33%; }
+  .rx-table col.rx-col-dose { width: 42%; }
+  .rx-table col.rx-col-notes { width: 20%; }
   .rx-table th, .rx-table td {
-    border: 1px solid var(--hairline); padding: 9px 10px; vertical-align: top; text-align: left;
+    border: 1px solid var(--hairline); padding: 8px 9px; vertical-align: top; text-align: left;
   }
   .rx-table th {
-    background: var(--mint); font-size: 10px; font-weight: 700; text-transform: uppercase;
+    background: var(--mint); font-size: 9.5px; font-weight: 700; text-transform: uppercase;
     letter-spacing: .05em; color: var(--slate);
   }
+  .rx-table tbody tr { break-inside: avoid; page-break-inside: avoid; }
   .rx-table tbody tr:nth-child(even) td { background: var(--zebra); }
-  .rx-col-num { width: 36px; }
-  .rx-col-med { width: 32%; }
-  .rx-col-dose { width: 38%; }
-  .rx-col-notes { width: 22%; }
-  .rx-fine { font-size: 11px; color: var(--slate); margin-top: 2px; }
+  .rx-col-num { width: 5%; text-align: center; }
+  .rx-col-med { width: 33%; word-break: normal; overflow-wrap: anywhere; }
+  .rx-col-dose { width: 42%; }
+  .rx-col-notes { width: 20%; }
+  .rx-fine { font-size: 10.5px; color: var(--slate); margin-top: 2px; }
   .rx-empty { color: var(--slate); text-align: center; }
-  .rx-advice { margin: 10px 0 8px; }
-  .rx-advice h3, .rx-clinical h3 { margin: 0 0 4px; font-size: 12px; color: var(--teal); }
+  .rx-advice { margin: 8px 0 6px; flex: 0 0 auto; }
+  .rx-advice h3, .rx-clinical h3 { margin: 0 0 3px; font-size: 11.5px; color: var(--teal); }
   .rx-advice p { margin: 0; }
   .rx-follow {
-    display: inline-flex; align-items: center; gap: 6px; margin-top: 8px;
+    display: inline-flex; align-items: center; gap: 6px; margin-top: 6px;
     background: var(--mint); color: var(--teal); border: 1px solid #c5e0e0;
-    border-radius: 999px; padding: 6px 12px; font-size: 12px; font-weight: 700;
+    border-radius: 999px; padding: 5px 11px; font-size: 11.5px; font-weight: 700;
+    flex: 0 0 auto;
   }
+  .rx-spacer { flex: 1 1 auto; min-height: 8px; }
   .rx-bottom {
     display: flex; justify-content: space-between; align-items: flex-end; gap: 16px;
-    margin-top: 28px; padding-top: 14px; border-top: 1px solid var(--hairline);
+    margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--hairline);
+    flex: 0 0 auto;
   }
   .rx-qr { text-align: center; width: 28mm; }
   .rx-qr img {
@@ -221,18 +281,22 @@
     border: 1px solid var(--hairline); border-radius: 8px; padding: 2px; background: #fff;
   }
   .rx-qr span { font-size: 9px; font-weight: 700; color: var(--teal); letter-spacing: .01em; }
-  .rx-sign { text-align: right; min-width: 160px; }
-  .rx-sign img { height: 44px; max-width: 160px; object-fit: contain; margin-bottom: 4px; }
-  .rx-sign strong { display: block; font-size: 13px; color: var(--ink); }
+  .rx-sign { text-align: right; min-width: 150px; }
+  .rx-sign img { height: 40px; max-width: 150px; object-fit: contain; margin-bottom: 4px; }
+  .rx-sign strong { display: block; font-size: 12.5px; color: var(--ink); }
   .rx-sign .rx-fine { margin-top: 2px; }
-  .rx-actions { display: flex; gap: 8px; justify-content: center; margin: 16px 0; }
+  .rx-actions { display: ${hideActions ? 'none' : 'flex'}; gap: 8px; justify-content: center; margin: 16px 0; }
   .rx-actions button {
     min-height: 44px; border: 0; border-radius: 12px; padding: 0 16px;
     font: inherit; font-weight: 700; background: var(--teal); color: #fff; cursor: pointer;
   }
-  @media print { .rx-actions { display: none !important; } body { background: #fff; } }
+  @media print {
+    .rx-actions { display: none !important; }
+    html, body { margin: 0 !important; padding: 0 !important; background: #fff !important; }
+  }
   @media (max-width: 640px) {
     .rx-visit { grid-template-columns: 1fr 1fr; }
+    .rx-visit strong { white-space: normal; }
     .rx-header { flex-direction: column-reverse; }
     .rx-bottom { flex-direction: column; align-items: flex-start; }
     .rx-sign { text-align: left; }
@@ -243,8 +307,8 @@
   <div class="rx-visit">
     <div><span>Patient</span><strong>${esc(rx.patientName || '—')}</strong></div>
     <div><span>Age / Gender</span><strong>${esc(rx.age || '—')} / ${esc(rx.gender || '—')}</strong></div>
-    <div><span>Date</span><strong>${esc(rx.date || '—')}</strong></div>
-    <div><span>Consult ID</span><strong>${esc(rx.consultationId || rx.id || '—')}</strong></div>
+    <div class="rx-date"><span>Date</span><strong>${esc(rx.date || '—')}</strong></div>
+    <div class="rx-id"><span>Consult ID</span><strong>${esc(rx.consultationId || rx.id || '—')}</strong></div>
   </div>
   <div class="rx-clinical">
     <p><span class="rx-label">Chief Complaints:</span> ${esc(rx.chiefComplaint || '—')}</p>
@@ -254,16 +318,17 @@
   ${medsTable(rx.meds)}
   ${(rx.advice || rx.specialAdvice) ? `<div class="rx-advice"><h3>Advice</h3><p>${esc(rx.advice || rx.specialAdvice)}</p></div>` : ''}
   ${rx.followUp ? `<div class="rx-follow">Next Follow-Up · ${esc(rx.followUp)}</div>` : ''}
+  <div class="rx-spacer" aria-hidden="true"></div>
   <div class="rx-bottom">
     ${qrBlock}
     <div class="rx-sign">
-      ${lh.signatureDataUrl ? `<img src="${esc(lh.signatureDataUrl)}" alt="Signature"><br>` : '<div style="height:36px"></div>'}
+      ${lh.signatureDataUrl ? `<img src="${esc(lh.signatureDataUrl)}" alt="Signature"><br>` : '<div style="height:32px"></div>'}
       <strong>${esc(signName)}</strong>
       ${regOnly ? `<div class="rx-fine">${esc(regOnly)}</div>` : ''}
     </div>
   </div>
 </article>
-<div class="rx-actions"><button onclick="window.print()">Print / Save PDF</button></div>
+${hideActions ? '' : '<div class="rx-actions"><button onclick="window.print()">Print / Save PDF</button></div>'}
 </body></html>`;
   }
 
@@ -286,7 +351,7 @@
       next.followUpQrUrl = await root.QRCode.toDataURL(url, {
         width: 280,
         margin: 1,
-        errorCorrectionLevel: 'H',
+        errorCorrectionLevel: 'M',
         color: { dark: BRAND.teal, light: '#FFFFFF' },
       });
     }
@@ -329,5 +394,6 @@
     clinicLines,
     bookingUrl,
     withFollowUpQr,
+    brandLogo,
   };
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -15,6 +15,8 @@ const PRECACHE = [
   '/assets/api-client.js',
   '/assets/pwa.js',
   '/assets/lavkare-logo.png',
+  '/assets/lavkare-logo-print.png',
+  '/assets/lavkare-brand.js',
   '/assets/lavkare-icon.png',
   '/assets/favicon.png',
   '/icons/icon-192.png',
