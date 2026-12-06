@@ -40,16 +40,26 @@ function gatewayHeaders(extra = {}) {
 
 function sessionCandidateUrls() {
   const base = ABDM_GATEWAY_URL.replace(/\/$/, '');
-  const urls = [
-    `${base}/gateway/v3/sessions`,
-    `${base}/v3/sessions`,
-    `${base}/gateway/v0.5/sessions`,
-    `${base}/v0.5/sessions`,
-    // Known ABDM Sandbox hosts (V3 preferred, v0.5 fallback for current client credentials)
+  const urls = [];
+  // If ABDM_GATEWAY_URL already ends with /gateway, append /v3|/v0.5 only
+  if (/\/gateway$/i.test(base)) {
+    urls.push(`${base}/v3/sessions`, `${base}/v0.5/sessions`);
+  } else if (/\/api\/hiecm$/i.test(base)) {
+    urls.push(`${base}/gateway/v3/sessions`, `${base}/gateway/v0.5/sessions`);
+  } else {
+    urls.push(
+      `${base}/gateway/v3/sessions`,
+      `${base}/gateway/v0.5/sessions`,
+      `${base}/v3/sessions`,
+      `${base}/v0.5/sessions`
+    );
+  }
+  // Known ABDM Sandbox hosts (V3 preferred, v0.5 fallback for current client credentials)
+  urls.push(
     'https://dev.abdm.gov.in/api/hiecm/gateway/v3/sessions',
     'https://dev.abdm.gov.in/gateway/v3/sessions',
-    'https://dev.abdm.gov.in/gateway/v0.5/sessions',
-  ];
+    'https://dev.abdm.gov.in/gateway/v0.5/sessions'
+  );
   return [...new Set(urls)];
 }
 
