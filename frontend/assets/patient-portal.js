@@ -130,6 +130,10 @@
     pay: null, // { appointmentId, payment payload }
     payBusy: false,
     mapsKey: '',
+    abdmSandbox: true,
+    abdmConfigured: false,
+    abhaInput: '',
+    abhaBusy: false,
     triage: { input: '', result: null, loading: false },
     loading: true,
     error: '',
@@ -160,6 +164,9 @@
       S.doctors = docs.doctors || [];
       S.appointments = appts.appointments || [];
       S.mapsKey = cfg.googleMapsApiKey || '';
+      S.abdmSandbox = cfg.abdmSandbox !== false;
+      S.abdmConfigured = !!cfg.abdmConfigured;
+      S.abhaInput = me.user?.abhaAddress || me.user?.abhaNumber || S.abhaInput || '';
       if (!S.book.doctorId && S.doctors[0]) S.book.doctorId = S.doctors[0].id;
       S.error = '';
     } catch (e) {
@@ -195,6 +202,23 @@
         <div class="pt-field"><textarea id="triageIn" placeholder="e.g. 2 din se bukhar aur khansi">${esc(S.triage.input)}</textarea></div>
         <button class="pt-btn secondary" data-act="triage" ${S.triage.loading ? 'disabled' : ''}>${S.triage.loading ? 'Checking…' : 'Get doctor brief'}</button>
         ${S.triage.result ? renderTriage(S.triage.result) : ''}
+      </div>
+      <div class="pt-card" style="margin-top:12px">
+        <h2>Link ABHA ${S.abdmSandbox ? '<span class="pt-pill warn">Sandbox</span>' : ''}</h2>
+        <p class="pt-fine">${S.abdmSandbox
+          ? 'ABDM Sandbox mode — enter an ABHA number/address for testing. Real patient ABHA OTP is not sent to Sandbox.'
+          : 'Link your Ayushman Bharat Health Account (ABHA) to your LavKare profile.'}</p>
+        ${S.user?.abhaVerified
+          ? `<div class="pt-pill ok">ABHA linked${S.user.abhaAddress || S.user.abhaNumber ? ': ' + esc(S.user.abhaAddress || S.user.abhaNumber) : ''}</div>`
+          : (S.user?.abhaNumber || S.user?.abhaAddress
+            ? `<div class="pt-fine">Saved: <strong>${esc(S.user.abhaAddress || S.user.abhaNumber)}</strong> · pending full verification</div>`
+            : '')}
+        <div class="pt-field" style="margin-top:8px">
+          <input id="abhaIn" placeholder="14-digit ABHA or name@sbx" value="${esc(S.abhaInput || '')}">
+        </div>
+        <button class="pt-btn secondary" data-act="link-abha" ${S.abhaBusy || !S.abdmConfigured ? 'disabled' : ''}>
+          ${S.abhaBusy ? 'Linking…' : (S.abdmConfigured ? 'Link ABHA' : 'ABDM not configured')}
+        </button>
       </div>
       <div class="pt-row" style="margin-top:8px">
         <button class="pt-btn" data-act="tab" data-v="book">Book appointment</button>
@@ -399,6 +423,25 @@
     if (act === 'logout') {
       api.logout();
       location.href = '/login/?role=patient';
+      return;
+    }
+    if (act === 'link-abha') {
+      S.abhaInput = $('#abhaIn')?.value || S.abhaInput || '';
+      if (!S.abhaInput.trim()) return toast('Enter ABHA number or address');
+      S.abhaBusy = true;
+      render();
+      try {
+        const res = await api.linkAbha(S.abhaInput.trim());
+        if (res.user) {
+          S.user = res.user;
+          api.setSession(api.getToken(), res.user);
+        }
+        toast(res.message || 'ABHA saved');
+      } catch (err) {
+        toast(err.message || 'ABHA linking failed');
+      }
+      S.abhaBusy = false;
+      render();
       return;
     }
     if (act === 'pick-doc') {

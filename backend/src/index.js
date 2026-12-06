@@ -12,6 +12,7 @@ const doctorsRoutes = require('./routes/doctors');
 const pushRoutes = require('./routes/push');
 const { router: paymentsRoutes, cashfreeWebhookHandler } = require('./routes/payments');
 const payoutsRoutes = require('./routes/payouts');
+const abdmRoutes = require('./routes/abdm');
 const push = require('./push');
 const cashfree = require('./cashfree');
 
@@ -57,13 +58,18 @@ async function main() {
     res.json(healthPayload());
   });
   app.get('/api/config/public', (_req, res) => {
-    const { FRONTEND_ORIGIN, WHATSAPP_CLOUD_ENABLED } = require('./config');
+    const { FRONTEND_ORIGIN, WHATSAPP_CLOUD_ENABLED, ABDM_ENV } = require('./config');
     const { isWhatsAppCloudReady } = require('./whatsapp');
+    const { publicAbdmStatus } = require('./abdmClient');
+    const abdm = publicAbdmStatus();
     res.json({
       googleMapsApiKey: GOOGLE_MAPS_API_KEY || '',
       mapsConfigured: !!GOOGLE_MAPS_API_KEY,
       frontendOrigin: FRONTEND_ORIGIN,
       whatsappOtpEnabled: !!(WHATSAPP_CLOUD_ENABLED && isWhatsAppCloudReady()),
+      abdmConfigured: !!abdm.configured,
+      abdmEnv: ABDM_ENV,
+      abdmSandbox: ABDM_ENV === 'sandbox',
     });
   });
 
@@ -82,11 +88,13 @@ async function main() {
         '/api/payments/cashfree/webhook',
         '/api/coordinator/payouts',
         '/api/clinical-ai',
+        '/api/abdm/health',
       ],
     });
   });
 
   app.use('/api/auth', authRoutes);
+  app.use('/api/abdm', abdmRoutes);
   app.use('/api/doctors', doctorsRoutes);
   app.use('/api/doctors', payoutsRoutes); // /me/earnings
   app.use('/api/appointments', appointmentsRoutes);

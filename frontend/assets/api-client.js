@@ -87,6 +87,14 @@
         body: doctorId ? { doctorId } : {},
       });
     },
+    abdmHealth() { return this.request('/api/abdm/health'); },
+    abdmStatus() { return this.request('/api/abdm/status'); },
+    verifyAbdmHpr(hprId) {
+      return this.request('/api/abdm/doctor/verify-hpr', { method: 'POST', body: { hprId } });
+    },
+    linkAbha(abha) {
+      return this.request('/api/abdm/patient/link-abha', { method: 'POST', body: { abha } });
+    },
     logout() {
       this.clearSession();
     },

@@ -16,6 +16,7 @@ const mem = {
   push_subscriptions: [],
   doctor_payouts: [],
   phone_otps: [],
+  abdm_callback_logs: [],
   clinic_state: null,
   audit_events: [],
 };
@@ -211,6 +212,15 @@ async function migrate() {
       verified_at TIMESTAMPTZ,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
+
+    CREATE TABLE IF NOT EXISTS abdm_callback_logs (
+      id BIGSERIAL PRIMARY KEY,
+      request_id TEXT DEFAULT '',
+      path TEXT NOT NULL,
+      method TEXT DEFAULT 'POST',
+      meta JSONB DEFAULT '{}'::jsonb,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
   `);
 
   // Widen consent_type check for newer declaration types
@@ -256,6 +266,12 @@ async function migrate() {
     ['hpr_id', "TEXT DEFAULT ''"],
     ['verification_meta', "JSONB DEFAULT '{}'::jsonb"],
     ['phone_verified', 'BOOLEAN NOT NULL DEFAULT FALSE'],
+    ['abdm_hpr_verified', 'BOOLEAN NOT NULL DEFAULT FALSE'],
+    ['abdm_hpr_verified_at', 'TIMESTAMPTZ'],
+    ['abha_number', "TEXT DEFAULT ''"],
+    ['abha_address', "TEXT DEFAULT ''"],
+    ['abha_verified', 'BOOLEAN NOT NULL DEFAULT FALSE'],
+    ['abha_link_meta', "JSONB DEFAULT '{}'::jsonb"],
   ];
   for (const [col, typ] of userCols) {
     await query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS ${col} ${typ}`);
@@ -345,6 +361,12 @@ function publicUser(u) {
     certificateUrls: Array.isArray(u.certificate_urls) ? u.certificate_urls : (u.certificate_urls || []),
     verificationMeta: u.verification_meta && typeof u.verification_meta === 'object' ? u.verification_meta : {},
     phoneVerified: !!u.phone_verified,
+    abdmHprVerified: !!u.abdm_hpr_verified,
+    abdmHprVerifiedAt: u.abdm_hpr_verified_at || null,
+    abhaNumber: u.abha_number || '',
+    abhaAddress: u.abha_address || '',
+    abhaVerified: !!u.abha_verified,
+    abhaLinkMeta: u.abha_link_meta && typeof u.abha_link_meta === 'object' ? u.abha_link_meta : {},
     createdAt: u.created_at || null,
   };
 }
@@ -885,6 +907,12 @@ async function updateUser(id, patch, actor) {
     certificate_urls: patch.certificateUrls != null ? patch.certificateUrls : (user.certificate_urls || []),
     verification_meta: patch.verificationMeta != null ? patch.verificationMeta : (user.verification_meta || {}),
     phone_verified: patch.phoneVerified != null ? !!patch.phoneVerified : !!user.phone_verified,
+    abdm_hpr_verified: patch.abdmHprVerified != null ? !!patch.abdmHprVerified : !!user.abdm_hpr_verified,
+    abdm_hpr_verified_at: patch.abdmHprVerifiedAt != null ? patch.abdmHprVerifiedAt : user.abdm_hpr_verified_at,
+    abha_number: patch.abhaNumber != null ? String(patch.abhaNumber) : (user.abha_number || ''),
+    abha_address: patch.abhaAddress != null ? String(patch.abhaAddress) : (user.abha_address || ''),
+    abha_verified: patch.abhaVerified != null ? !!patch.abhaVerified : !!user.abha_verified,
+    abha_link_meta: patch.abhaLinkMeta != null ? patch.abhaLinkMeta : (user.abha_link_meta || {}),
     clinic_name: patch.clinicName != null ? patch.clinicName : user.clinic_name,
     clinic_address: patch.clinicAddress != null ? patch.clinicAddress : user.clinic_address,
     clinic_maps_url: patch.clinicMapsUrl != null ? patch.clinicMapsUrl : user.clinic_maps_url,
@@ -908,7 +936,9 @@ async function updateUser(id, patch, actor) {
       online_fee=$14, in_clinic_fee=$15, default_meet_url=$16,
       verification_status=$17, verified_at=$18, verified_by=$19,
       clinic_name=$20, clinic_address=$21, clinic_maps_url=$22, clinic_lat=$23, clinic_lng=$24,
-      medical_stream=$25, hpr_id=$26, verification_meta=$27::jsonb, phone_verified=$28
+      medical_stream=$25, hpr_id=$26, verification_meta=$27::jsonb, phone_verified=$28,
+      abdm_hpr_verified=$29, abdm_hpr_verified_at=$30, abha_number=$31, abha_address=$32,
+      abha_verified=$33, abha_link_meta=$34::jsonb
      WHERE id=$1`,
     [
       id, next.name, next.username || null, next.phone || null, next.qualification || null,
@@ -923,6 +953,12 @@ async function updateUser(id, patch, actor) {
       next.medical_stream || '', next.hpr_id || '',
       JSON.stringify(next.verification_meta || {}),
       !!next.phone_verified,
+      !!next.abdm_hpr_verified,
+      next.abdm_hpr_verified_at || null,
+      next.abha_number || '',
+      next.abha_address || '',
+      !!next.abha_verified,
+      JSON.stringify(next.abha_link_meta || {}),
     ]
   );
   await audit(actor, 'user.update', { id });
@@ -2306,6 +2342,28 @@ async function countPhoneOtpsSince(phoneE164, sinceIso) {
   return res.rows[0]?.c || 0;
 }
 
+async function logAbdmCallback({ requestId, path, method, meta }) {
+  const row = {
+    id: usingMemory ? uid('abdmlog') : undefined,
+    request_id: requestId || '',
+    path: path || '',
+    method: method || 'POST',
+    meta: meta || {},
+    created_at: new Date().toISOString(),
+  };
+  if (usingMemory) {
+    mem.abdm_callback_logs.push(row);
+    if (mem.abdm_callback_logs.length > 500) mem.abdm_callback_logs.shift();
+    return row;
+  }
+  await query(
+    `INSERT INTO abdm_callback_logs (request_id, path, method, meta)
+     VALUES ($1,$2,$3,$4::jsonb)`,
+    [row.request_id, row.path, row.method, JSON.stringify(row.meta)]
+  );
+  return row;
+}
+
 async function verifyAndConsumePhoneOtp(phoneE164, otpCode) {
   const latest = await getLatestPhoneOtp(phoneE164);
   if (!latest) {
@@ -2366,6 +2424,7 @@ module.exports = {
   getLatestPhoneOtp,
   countPhoneOtpsSince,
   verifyAndConsumePhoneOtp,
+  logAbdmCallback,
   listPendingDoctors,
   publicUser,
   publicDoctorCard,

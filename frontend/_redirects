@@ -1,4 +1,6 @@
 # Cloudflare Pages redirects (static multi-portal — no SPA catch-all)
+# Proxy /api/* to Cloud Run so ABDM callbacks on lavkare.in/api/abdm work
+/api/*  https://api.lavkare.in/api/:splat  200
 /doctor      /doctor/       301
 /patient     /patient/      301
 /coordinator /coordinator/  301

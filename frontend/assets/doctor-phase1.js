@@ -282,6 +282,9 @@
         defaultMeetUrl: '',
         verificationStatus: 'pending',
         username: '',
+        hprId: '',
+        abdmHprVerified: false,
+        abdmHprVerifiedAt: null,
         photoDataUrl: '',
         letterhead: {
           logoDataUrl: '/assets/lavkare-logo.png',
@@ -432,6 +435,9 @@
       S.profile.clinicLng = u.clinicLng != null ? u.clinicLng : S.profile.clinicLng;
       S.profile.isSelfCoordinator = u.isSelfCoordinator !== false;
       S.profile.verificationStatus = u.verificationStatus || S.profile.verificationStatus;
+      S.profile.hprId = u.hprId || S.profile.hprId || '';
+      S.profile.abdmHprVerified = !!u.abdmHprVerified;
+      S.profile.abdmHprVerifiedAt = u.abdmHprVerifiedAt || null;
       S.linkedCoordinators = me.coordinators || [];
       S.ui.needsDoctorDeclaration = !!me.needsDoctorDeclaration;
 
@@ -466,6 +472,7 @@
         qualification: S.profile.qualification,
         registrationNumber: S.profile.regNo,
         registrationCouncil: S.profile.registrationCouncil,
+        hprId: S.profile.hprId,
         upiId: S.profile.upiId,
         upiQrUrl: S.profile.upiQrDataUrl,
         onlineFee: toNum(S.profile.onlineFee, 500),
@@ -842,6 +849,7 @@
           <div class="dk-field"><label>Registration Council</label><input data-field="profile.registrationCouncil" value="${esc(p.registrationCouncil || '')}"></div>
           <div class="dk-field"><label>Qualification</label><input data-field="profile.qualification" value="${esc(p.qualification || '')}"></div>
           <div class="dk-field"><label>Username</label><input data-field="profile.username" value="${esc(p.username || '')}"></div>
+          <div class="dk-field"><label>ABDM HPR ID (14 digits)</label><input data-field="profile.hprId" value="${esc(p.hprId || '')}" placeholder="14-digit HPR ID" inputmode="numeric" maxlength="14"></div>
           <div class="dk-field"><label>Mobile Number</label><input data-field="profile.mobile" value="${esc(p.mobile)}"></div>
           <div class="dk-field"><label>Clinic Name</label><input data-field="profile.clinicName" value="${esc(p.clinicName)}"></div>
           <div class="dk-field" style="grid-column:1/-1"><label>Clinic Address</label><input data-field="profile.clinicAddress" value="${esc(p.clinicAddress)}" placeholder="Full street address for Google Maps"></div>
@@ -854,6 +862,12 @@
               ${['available','in_consultation','away'].map((s) => `<option value="${s}" ${p.doctorStatus===s?'selected':''}>${s}</option>`).join('')}
             </select>
           </div>
+        </div>
+        <div class="dk-row" style="flex-wrap:wrap;gap:8px;align-items:center">
+          ${p.abdmHprVerified
+            ? `<span class="dk-badge ok">ABDM HPR Verified (Sandbox)</span>`
+            : `<span class="dk-badge">ABDM HPR not verified</span>`}
+          <button class="dk-btn sm" data-act="verify-hpr">Verify HPR via ABDM Sandbox</button>
         </div>
         <button class="dk-btn secondary" data-act="save-profile">Save Profile</button>
       </div>` : ''}
@@ -1743,6 +1757,29 @@
       S.profile.slotCapacity = toNum(S.profile.slotCapacity, 15);
       save();
       persistDoctorProfile().then(() => toast('Profile saved to cloud'));
+      return;
+    }
+    if (act === 'verify-hpr') {
+      const hprId = String(S.profile.hprId || '').trim();
+      if (!hprId) return toast('Enter your 14-digit HPR ID first');
+      (async () => {
+        try {
+          toast('Verifying HPR via ABDM Sandbox…');
+          await persistDoctorProfile();
+          const res = await LavKareAPI.verifyAbdmHpr(hprId);
+          S.profile.abdmHprVerified = !!res.abdmHprVerified;
+          S.profile.abdmHprVerifiedAt = res.abdmHprVerifiedAt || null;
+          if (res.user) {
+            S.profile.hprId = res.user.hprId || S.profile.hprId;
+            S.profile.abdmHprVerified = !!res.user.abdmHprVerified;
+          }
+          save();
+          toast(res.badge || 'ABDM HPR Verified (Sandbox)');
+          render();
+        } catch (err) {
+          toast(err.message || 'HPR verification failed');
+        }
+      })();
       return;
     }
     if (act === 'med-add') {

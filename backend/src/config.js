@@ -20,9 +20,15 @@ const PLATFORM_FEE_PERCENT = Number(process.env.PLATFORM_FEE_PERCENT || 15);
 const GOOGLE_MAPS_API_KEY = process.env.GOOGLE_MAPS_API_KEY || '';
 const NMC_VERIFY_API_URL = process.env.NMC_VERIFY_API_URL || '';
 const NMC_VERIFY_API_KEY = process.env.NMC_VERIFY_API_KEY || '';
+const ABDM_ENV = (process.env.ABDM_ENV || 'sandbox').trim().toLowerCase() || 'sandbox';
+const ABDM_GATEWAY_URL = (process.env.ABDM_GATEWAY_URL || 'https://dev.abdm.gov.in/api/hiecm').replace(/\/$/, '');
+const ABDM_ABHA_URL = (process.env.ABDM_ABHA_URL || 'https://abhasbx.abdm.gov.in/abha/api/v3').replace(/\/$/, '');
+const ABDM_CM_ID = process.env.ABDM_CM_ID || 'sbx';
 const ABDM_CLIENT_ID = process.env.ABDM_CLIENT_ID || '';
 const ABDM_CLIENT_SECRET = process.env.ABDM_CLIENT_SECRET || '';
+const ABDM_CALLBACK_URL = process.env.ABDM_CALLBACK_URL || 'https://lavkare.in/api/abdm';
 const DIGILOCKER_CLIENT_ID = process.env.DIGILOCKER_CLIENT_ID || '';
+const ABDM_CONFIGURED = !!(ABDM_CLIENT_ID && ABDM_CLIENT_SECRET);
 
 const WHATSAPP_PHONE_NUMBER_ID = process.env.WHATSAPP_PHONE_NUMBER_ID || '';
 const WHATSAPP_ACCESS_TOKEN = process.env.WHATSAPP_ACCESS_TOKEN || '';
@@ -86,8 +92,14 @@ module.exports = {
   GOOGLE_MAPS_API_KEY,
   NMC_VERIFY_API_URL,
   NMC_VERIFY_API_KEY,
+  ABDM_ENV,
+  ABDM_GATEWAY_URL,
+  ABDM_ABHA_URL,
+  ABDM_CM_ID,
   ABDM_CLIENT_ID,
   ABDM_CLIENT_SECRET,
+  ABDM_CALLBACK_URL,
+  ABDM_CONFIGURED,
   DIGILOCKER_CLIENT_ID,
   WHATSAPP_CLOUD_ENABLED,
   WHATSAPP_GRAPH_VERSION,

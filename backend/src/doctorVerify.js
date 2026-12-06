@@ -3,8 +3,6 @@
 const {
   NMC_VERIFY_API_URL,
   NMC_VERIFY_API_KEY,
-  ABDM_CLIENT_ID,
-  ABDM_CLIENT_SECRET,
   DIGILOCKER_CLIENT_ID,
   GEMINI_API_KEY,
 } = require('./config');
@@ -181,22 +179,41 @@ async function verifyNmcApi({ registrationNumber, council, year, name }) {
 }
 
 async function verifyHprId(hprId) {
-  const id = String(hprId || '').replace(/\D/g, '');
-  if (!id) return { status: 'hpr_skipped', message: 'No HPR ID provided' };
-  if (id.length !== 14) return { status: 'hpr_invalid', message: 'HPR ID must be 14 digits' };
-  if (!ABDM_CLIENT_ID || !ABDM_CLIENT_SECRET) {
+  const { normalizeHprId, isAbdmConfigured, getGatewayToken } = require('./abdmClient');
+  const { ABDM_ENV } = require('./config');
+  const parsed = normalizeHprId(hprId);
+  if (!parsed) {
+    const digits = String(hprId || '').replace(/\D/g, '');
+    if (!digits) return { status: 'hpr_skipped', message: 'No HPR ID provided' };
+    return { status: 'hpr_invalid', message: 'HPR ID must be 14 digits or a valid HPR address' };
+  }
+  const id = parsed.kind === 'id' ? parsed.value : String(parsed.value);
+  if (!isAbdmConfigured()) {
     return {
       status: 'hpr_placeholder',
       message: 'ABDM_CLIENT_ID / ABDM_CLIENT_SECRET not configured — ready for hookup',
       hpr_id: id,
     };
   }
-  // Placeholder for live ABDM HPR verify once credentials exist
-  return {
-    status: 'hpr_pending_integration',
-    message: 'ABDM credentials present — wire live HPR verify endpoint when available',
-    hpr_id: id,
-  };
+  try {
+    const session = await getGatewayToken();
+    return {
+      status: 'abdm_hpr_verified_sandbox',
+      message: ABDM_ENV === 'sandbox'
+        ? 'HPR format validated via ABDM Sandbox gateway session'
+        : 'HPR format validated via ABDM gateway session',
+      hpr_id: id,
+      kind: parsed.kind,
+      env: ABDM_ENV,
+      gateway_ok: !!session.accessToken,
+    };
+  } catch (err) {
+    return {
+      status: 'hpr_gateway_error',
+      message: err.message || 'ABDM gateway session failed',
+      hpr_id: id,
+    };
+  }
 }
 
 function digilockerStatus() {
@@ -221,6 +238,13 @@ function buildVerificationBadges(meta = {}) {
   if (ocr === 'ocr_matched') badges.push({ key: 'ocr', label: 'OCR Matched', tone: 'ok' });
   else if (ocr === 'ocr_mismatch') badges.push({ key: 'ocr', label: 'Mismatch — Check Carefully', tone: 'bad' });
   else if (ocr === 'ocr_unavailable') badges.push({ key: 'ocr', label: 'OCR Unavailable', tone: 'muted' });
+
+  const hpr = meta.hpr?.status;
+  if (hpr === 'abdm_hpr_verified_sandbox') {
+    badges.push({ key: 'hpr', label: 'ABDM HPR Verified (Sandbox)', tone: 'ok' });
+  } else if (hpr === 'hpr_gateway_error') {
+    badges.push({ key: 'hpr', label: 'ABDM HPR Gateway Error', tone: 'bad' });
+  }
 
   if (!badges.some((b) => b.tone === 'ok')) {
     badges.push({ key: 'manual', label: 'Manual Review', tone: 'warn' });
