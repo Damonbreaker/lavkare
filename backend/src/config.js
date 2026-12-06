@@ -24,6 +24,21 @@ const ABDM_CLIENT_ID = process.env.ABDM_CLIENT_ID || '';
 const ABDM_CLIENT_SECRET = process.env.ABDM_CLIENT_SECRET || '';
 const DIGILOCKER_CLIENT_ID = process.env.DIGILOCKER_CLIENT_ID || '';
 
+const WHATSAPP_PHONE_NUMBER_ID = process.env.WHATSAPP_PHONE_NUMBER_ID || '';
+const WHATSAPP_ACCESS_TOKEN = process.env.WHATSAPP_ACCESS_TOKEN || '';
+const WHATSAPP_GRAPH_VERSION = process.env.WHATSAPP_GRAPH_VERSION || 'v26.0';
+const WHATSAPP_OTP_TEMPLATE_NAME = process.env.WHATSAPP_OTP_TEMPLATE_NAME || 'lavkare_otp_verification';
+const WHATSAPP_OTP_TEMPLATE_LANG = process.env.WHATSAPP_OTP_TEMPLATE_LANG || 'en';
+const WHATSAPP_CLOUD_ENABLED = (() => {
+  const raw = String(process.env.WHATSAPP_CLOUD_ENABLED || '').trim().toLowerCase();
+  if (raw === 'true' || raw === '1' || raw === 'yes') {
+    return !!(WHATSAPP_PHONE_NUMBER_ID && WHATSAPP_ACCESS_TOKEN);
+  }
+  if (raw === 'false' || raw === '0' || raw === 'no') return false;
+  // Default false if token missing; true only when both credentials present and not explicitly disabled
+  return false;
+})();
+
 const CORS_ORIGINS = (process.env.CORS_ORIGINS ||
   'https://lavkare.in,https://www.lavkare.in')
   .split(',')
@@ -74,6 +89,12 @@ module.exports = {
   ABDM_CLIENT_ID,
   ABDM_CLIENT_SECRET,
   DIGILOCKER_CLIENT_ID,
+  WHATSAPP_CLOUD_ENABLED,
+  WHATSAPP_GRAPH_VERSION,
+  WHATSAPP_PHONE_NUMBER_ID,
+  WHATSAPP_ACCESS_TOKEN,
+  WHATSAPP_OTP_TEMPLATE_NAME,
+  WHATSAPP_OTP_TEMPLATE_LANG,
   isAllowedOrigin,
   assertSecureJwt,
 };

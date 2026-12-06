@@ -9,7 +9,11 @@ function authRequired(req, res, next) {
   const token = header.startsWith('Bearer ') ? header.slice(7) : '';
   if (!token) return res.status(401).json({ error: 'Missing bearer token' });
   try {
-    req.user = jwt.verify(token, JWT_SECRET);
+    const payload = jwt.verify(token, JWT_SECRET);
+    if (payload.purpose === 'phone_verification') {
+      return res.status(401).json({ error: 'Phone verification token cannot be used for authenticated API access' });
+    }
+    req.user = payload;
     return next();
   } catch (_) {
     return res.status(401).json({ error: 'Invalid or expired token' });

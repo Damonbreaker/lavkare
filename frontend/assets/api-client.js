@@ -72,6 +72,15 @@
     checkUsername(username) {
       return this.request('/api/auth/check-username?username=' + encodeURIComponent(username || ''));
     },
+    getPublicConfig() {
+      return this.request('/api/config/public');
+    },
+    sendWhatsAppOtp(phone) {
+      return this.request('/api/auth/send-whatsapp-otp', { method: 'POST', body: { phone } });
+    },
+    verifyWhatsAppOtp(phone, otp) {
+      return this.request('/api/auth/verify-whatsapp-otp', { method: 'POST', body: { phone, otp } });
+    },
     verifyDoctorRegistration(doctorId) {
       return this.request('/api/doctors/verify-registration', {
         method: 'POST',

@@ -4,6 +4,8 @@ const { Pool } = require('pg');
 const bcrypt = require('bcryptjs');
 const { DATABASE_URL } = require('./config');
 
+const crypto = require('crypto');
+
 const mem = {
   users: [],
   doctor_coordinators: [],
@@ -13,6 +15,7 @@ const mem = {
   consents: [],
   push_subscriptions: [],
   doctor_payouts: [],
+  phone_otps: [],
   clinic_state: null,
   audit_events: [],
 };
@@ -197,6 +200,17 @@ async function migrate() {
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
+
+    CREATE TABLE IF NOT EXISTS phone_otps (
+      id TEXT PRIMARY KEY,
+      phone_e164 TEXT NOT NULL,
+      otp_hash TEXT NOT NULL,
+      expires_at TIMESTAMPTZ NOT NULL,
+      attempts INT NOT NULL DEFAULT 0,
+      last_sent_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      verified_at TIMESTAMPTZ,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
   `);
 
   // Widen consent_type check for newer declaration types
@@ -241,11 +255,14 @@ async function migrate() {
     ['medical_stream', "TEXT DEFAULT ''"],
     ['hpr_id', "TEXT DEFAULT ''"],
     ['verification_meta', "JSONB DEFAULT '{}'::jsonb"],
+    ['phone_verified', 'BOOLEAN NOT NULL DEFAULT FALSE'],
   ];
   for (const [col, typ] of userCols) {
     await query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS ${col} ${typ}`);
   }
   await query(`CREATE UNIQUE INDEX IF NOT EXISTS users_username_uq ON users (lower(username)) WHERE username IS NOT NULL AND username <> ''`);
+  await query(`CREATE INDEX IF NOT EXISTS phone_otps_phone_idx ON phone_otps (phone_e164, last_sent_at DESC)`);
+  await query(`CREATE INDEX IF NOT EXISTS users_phone_digits_idx ON users ((regexp_replace(COALESCE(phone,''), '\\D', '', 'g')))`);
 
   // Idempotent appointment extensions
   const apptCols = [
@@ -327,6 +344,7 @@ function publicUser(u) {
     hprId: u.hpr_id || '',
     certificateUrls: Array.isArray(u.certificate_urls) ? u.certificate_urls : (u.certificate_urls || []),
     verificationMeta: u.verification_meta && typeof u.verification_meta === 'object' ? u.verification_meta : {},
+    phoneVerified: !!u.phone_verified,
     createdAt: u.created_at || null,
   };
 }
@@ -741,11 +759,14 @@ async function createUser(input) {
       throw err;
     }
   }
+  const { normalizeIndianPhone } = require('./phone');
   const password_hash = await bcrypt.hash(password, 10);
   const verification_status = role === 'doctor' ? 'pending' : 'approved';
   const certificate_urls = Array.isArray(input.certificateUrls)
     ? input.certificateUrls
     : (Array.isArray(input.certificate_urls) ? input.certificate_urls : []);
+  const phoneNorm = normalizeIndianPhone(input.phone) || String(input.phone || '').trim();
+  const phone_verified = !!input.phoneVerified;
   const row = {
     id: uid('user'),
     email,
@@ -753,7 +774,8 @@ async function createUser(input) {
     name,
     role,
     username,
-    phone: input.phone || '',
+    phone: phoneNorm,
+    phone_verified,
     qualification: input.qualification || '',
     specialization: input.specialization || '',
     registration_number: input.registrationNumber || '',
@@ -783,8 +805,8 @@ async function createUser(input) {
       id, email, password_hash, name, role, username, phone, qualification, specialization,
       registration_number, registration_council, registration_year, verification_status,
       verified_at, is_self_coordinator, upi_id, online_fee, in_clinic_fee, default_meet_url,
-      certificate_urls, medical_stream, hpr_id, verification_meta
-    ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20::jsonb,$21,$22,$23::jsonb)`,
+      certificate_urls, medical_stream, hpr_id, verification_meta, phone_verified
+    ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20::jsonb,$21,$22,$23::jsonb,$24)`,
     [
       row.id, row.email, row.password_hash, row.name, row.role, row.username, row.phone || null,
       row.qualification || null, row.specialization || null, row.registration_number || null,
@@ -794,6 +816,7 @@ async function createUser(input) {
       row.medical_stream || '',
       row.hpr_id || '',
       JSON.stringify(row.verification_meta || {}),
+      phone_verified,
     ]
   );
   return findUserById(row.id);
@@ -861,6 +884,7 @@ async function updateUser(id, patch, actor) {
     hpr_id: patch.hprId != null ? String(patch.hprId).replace(/\D/g, '').slice(0, 14) : user.hpr_id,
     certificate_urls: patch.certificateUrls != null ? patch.certificateUrls : (user.certificate_urls || []),
     verification_meta: patch.verificationMeta != null ? patch.verificationMeta : (user.verification_meta || {}),
+    phone_verified: patch.phoneVerified != null ? !!patch.phoneVerified : !!user.phone_verified,
     clinic_name: patch.clinicName != null ? patch.clinicName : user.clinic_name,
     clinic_address: patch.clinicAddress != null ? patch.clinicAddress : user.clinic_address,
     clinic_maps_url: patch.clinicMapsUrl != null ? patch.clinicMapsUrl : user.clinic_maps_url,
@@ -884,7 +908,7 @@ async function updateUser(id, patch, actor) {
       online_fee=$14, in_clinic_fee=$15, default_meet_url=$16,
       verification_status=$17, verified_at=$18, verified_by=$19,
       clinic_name=$20, clinic_address=$21, clinic_maps_url=$22, clinic_lat=$23, clinic_lng=$24,
-      medical_stream=$25, hpr_id=$26, verification_meta=$27::jsonb
+      medical_stream=$25, hpr_id=$26, verification_meta=$27::jsonb, phone_verified=$28
      WHERE id=$1`,
     [
       id, next.name, next.username || null, next.phone || null, next.qualification || null,
@@ -898,6 +922,7 @@ async function updateUser(id, patch, actor) {
       next.clinic_lng != null && Number.isFinite(Number(next.clinic_lng)) ? Number(next.clinic_lng) : null,
       next.medical_stream || '', next.hpr_id || '',
       JSON.stringify(next.verification_meta || {}),
+      !!next.phone_verified,
     ]
   );
   await audit(actor, 'user.update', { id });
@@ -2192,13 +2217,155 @@ async function listDoctorEarnings(doctorId) {
   };
 }
 
+function phoneDigits(phone) {
+  return String(phone || '').replace(/\D/g, '');
+}
+
+async function findUserByPhone(phoneE164) {
+  const digits = phoneDigits(phoneE164);
+  if (!digits) return null;
+  const variants = new Set([digits]);
+  if (digits.length === 12 && digits.startsWith('91')) variants.add(digits.slice(2));
+  if (digits.length === 10) variants.add(`91${digits}`);
+  if (usingMemory) {
+    return mem.users.find((u) => {
+      const d = phoneDigits(u.phone);
+      return d && (variants.has(d) || variants.has(d.slice(-10)));
+    }) || null;
+  }
+  const res = await query(
+    `SELECT * FROM users
+     WHERE regexp_replace(COALESCE(phone,''), '\\D', '', 'g') = ANY($1::text[])
+        OR right(regexp_replace(COALESCE(phone,''), '\\D', '', 'g'), 10) = ANY(
+             SELECT right(x, 10) FROM unnest($1::text[]) AS x
+           )
+     LIMIT 1`,
+    [Array.from(variants)]
+  );
+  return res.rows[0] || null;
+}
+
+function hashOtp(otpCode, salt) {
+  return crypto.createHash('sha256').update(`${salt}:${otpCode}`).digest('hex');
+}
+
+function generateOtpCode() {
+  return String(crypto.randomInt(100000, 1000000));
+}
+
+async function createPhoneOtp(phoneE164) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const otpCode = generateOtpCode();
+  const otp_hash = `${salt}$${hashOtp(otpCode, salt)}`;
+  const now = new Date();
+  const row = {
+    id: uid('otp'),
+    phone_e164: phoneE164,
+    otp_hash,
+    expires_at: new Date(now.getTime() + 5 * 60 * 1000).toISOString(),
+    attempts: 0,
+    last_sent_at: now.toISOString(),
+    verified_at: null,
+    created_at: now.toISOString(),
+  };
+  if (usingMemory) {
+    mem.phone_otps.push(row);
+    return { row, otpCode };
+  }
+  await query(
+    `INSERT INTO phone_otps (id, phone_e164, otp_hash, expires_at, attempts, last_sent_at, verified_at)
+     VALUES ($1,$2,$3,$4,0,$5,NULL)`,
+    [row.id, row.phone_e164, row.otp_hash, row.expires_at, row.last_sent_at]
+  );
+  return { row, otpCode };
+}
+
+async function getLatestPhoneOtp(phoneE164) {
+  if (usingMemory) {
+    return mem.phone_otps
+      .filter((o) => o.phone_e164 === phoneE164)
+      .sort((a, b) => new Date(b.last_sent_at) - new Date(a.last_sent_at))[0] || null;
+  }
+  const res = await query(
+    `SELECT * FROM phone_otps WHERE phone_e164=$1 ORDER BY last_sent_at DESC LIMIT 1`,
+    [phoneE164]
+  );
+  return res.rows[0] || null;
+}
+
+async function countPhoneOtpsSince(phoneE164, sinceIso) {
+  if (usingMemory) {
+    return mem.phone_otps.filter(
+      (o) => o.phone_e164 === phoneE164 && new Date(o.last_sent_at) >= new Date(sinceIso)
+    ).length;
+  }
+  const res = await query(
+    `SELECT COUNT(*)::int AS c FROM phone_otps WHERE phone_e164=$1 AND last_sent_at >= $2`,
+    [phoneE164, sinceIso]
+  );
+  return res.rows[0]?.c || 0;
+}
+
+async function verifyAndConsumePhoneOtp(phoneE164, otpCode) {
+  const latest = await getLatestPhoneOtp(phoneE164);
+  if (!latest) {
+    const err = new Error('No OTP found for this number — request a new code');
+    err.status = 400;
+    throw err;
+  }
+  if (latest.verified_at) {
+    const err = new Error('OTP already used — request a new code');
+    err.status = 400;
+    throw err;
+  }
+  if (new Date(latest.expires_at) < new Date()) {
+    const err = new Error('OTP expired — request a new code');
+    err.status = 400;
+    throw err;
+  }
+  if (Number(latest.attempts) >= 5) {
+    const err = new Error('Too many incorrect attempts — request a new code');
+    err.status = 429;
+    throw err;
+  }
+
+  const [salt, digest] = String(latest.otp_hash || '').split('$');
+  const ok = salt && digest && hashOtp(String(otpCode || '').trim(), salt) === digest;
+
+  if (!ok) {
+    const attempts = Number(latest.attempts || 0) + 1;
+    if (usingMemory) {
+      latest.attempts = attempts;
+    } else {
+      await query(`UPDATE phone_otps SET attempts=$2 WHERE id=$1`, [latest.id, attempts]);
+    }
+    const err = new Error('Incorrect OTP');
+    err.status = 401;
+    err.attemptsLeft = Math.max(0, 5 - attempts);
+    throw err;
+  }
+
+  const verifiedAt = new Date().toISOString();
+  if (usingMemory) {
+    latest.verified_at = verifiedAt;
+  } else {
+    await query(`UPDATE phone_otps SET verified_at=$2, attempts=attempts WHERE id=$1`, [latest.id, verifiedAt]);
+  }
+  return { phone_e164: phoneE164, verified_at: verifiedAt, otpId: latest.id };
+}
+
 module.exports = {
   initDb,
   useMemory,
   findUserByEmail,
   findUserById,
   findUserByUsername,
+  findUserByPhone,
   createUser,
+  createPhoneOtp,
+  getLatestPhoneOtp,
+  countPhoneOtpsSince,
+  verifyAndConsumePhoneOtp,
   listPendingDoctors,
   publicUser,
   publicDoctorCard,

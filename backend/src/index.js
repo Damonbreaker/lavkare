@@ -57,10 +57,13 @@ async function main() {
     res.json(healthPayload());
   });
   app.get('/api/config/public', (_req, res) => {
+    const { FRONTEND_ORIGIN, WHATSAPP_CLOUD_ENABLED } = require('./config');
+    const { isWhatsAppCloudReady } = require('./whatsapp');
     res.json({
       googleMapsApiKey: GOOGLE_MAPS_API_KEY || '',
       mapsConfigured: !!GOOGLE_MAPS_API_KEY,
-      frontendOrigin: require('./config').FRONTEND_ORIGIN,
+      frontendOrigin: FRONTEND_ORIGIN,
+      whatsappOtpEnabled: !!(WHATSAPP_CLOUD_ENABLED && isWhatsAppCloudReady()),
     });
   });
 

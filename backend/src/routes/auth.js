@@ -3,14 +3,17 @@
 const express = require('express');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
-const { JWT_SECRET, JWT_EXPIRES, POLICY_VERSION } = require('../config');
+const { JWT_SECRET, JWT_EXPIRES, POLICY_VERSION, WHATSAPP_CLOUD_ENABLED } = require('../config');
 const db = require('../db');
 const { authRequired, clientMeta } = require('../middleware/auth');
 const { createRateLimiter } = require('../middleware/rateLimit');
 const { normalizeUsername, isValidUsername, suggestUsername } = require('../username');
 const { runDoctorVerification } = require('../doctorVerify');
+const { normalizeIndianPhone } = require('../phone');
+const { isWhatsAppCloudReady, sendWhatsAppOtp } = require('../whatsapp');
 
 const router = express.Router();
+const OTP_COOLDOWN_SECONDS = 45;
 const authLimiter = createRateLimiter({
   windowMs: 60_000,
   max: 20,
@@ -21,6 +24,50 @@ const checkUserLimiter = createRateLimiter({
   max: 60,
   keyFn: (req) => `check-user:${req.ip || ''}`,
 });
+const otpSendLimiter = createRateLimiter({
+  windowMs: 60 * 60_000,
+  max: 5,
+  keyFn: (req) => {
+    const phone = normalizeIndianPhone(req.body?.phone || '') || 'unknown';
+    const ip = req.headers['x-forwarded-for']?.toString().split(',')[0]?.trim() || req.ip || '';
+    return `otp-send:${phone}:${ip}`;
+  },
+});
+const otpVerifyLimiter = createRateLimiter({
+  windowMs: 60_000,
+  max: 20,
+  keyFn: (req) => `otp-verify:${req.ip || ''}`,
+});
+
+function requirePhoneVerificationToken(body) {
+  if (!WHATSAPP_CLOUD_ENABLED || !isWhatsAppCloudReady()) return { phoneVerified: false };
+  const token = String(body.phoneVerificationToken || '').trim();
+  if (!token) {
+    const err = new Error('WhatsApp OTP verification is required — verify your mobile number first');
+    err.status = 400;
+    throw err;
+  }
+  let payload;
+  try {
+    payload = jwt.verify(token, JWT_SECRET);
+  } catch (_) {
+    const err = new Error('Phone verification expired or invalid — please verify WhatsApp OTP again');
+    err.status = 401;
+    throw err;
+  }
+  if (payload.purpose !== 'phone_verification' || !payload.phone_e164) {
+    const err = new Error('Invalid phone verification token');
+    err.status = 401;
+    throw err;
+  }
+  const submitted = normalizeIndianPhone(body.phone);
+  if (!submitted || submitted !== payload.phone_e164) {
+    const err = new Error('Verified phone does not match the submitted mobile number');
+    err.status = 400;
+    throw err;
+  }
+  return { phoneVerified: true, phoneE164: submitted };
+}
 
 router.get('/check-username', checkUserLimiter, async (req, res) => {
   try {
@@ -70,6 +117,85 @@ function signUser(user) {
   );
 }
 
+router.post('/send-whatsapp-otp', otpSendLimiter, async (req, res) => {
+  try {
+    if (!isWhatsAppCloudReady()) {
+      return res.status(503).json({ error: 'WhatsApp OTP is temporarily unavailable' });
+    }
+    const phoneE164 = normalizeIndianPhone(req.body?.phone);
+    if (!phoneE164) {
+      return res.status(400).json({ error: 'Enter a valid Indian mobile number (10 digits, starting with 6–9)' });
+    }
+    const existing = await db.findUserByPhone(phoneE164);
+    if (existing) {
+      return res.status(409).json({ error: 'This mobile number is already registered — sign in instead' });
+    }
+    const latest = await db.getLatestPhoneOtp(phoneE164);
+    if (latest?.last_sent_at) {
+      const elapsed = (Date.now() - new Date(latest.last_sent_at).getTime()) / 1000;
+      if (elapsed < OTP_COOLDOWN_SECONDS) {
+        const wait = Math.ceil(OTP_COOLDOWN_SECONDS - elapsed);
+        return res.status(429).json({
+          error: `Please wait ${wait}s before requesting another OTP`,
+          cooldownSeconds: wait,
+        });
+      }
+    }
+    const hourAgo = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+    const hourly = await db.countPhoneOtpsSince(phoneE164, hourAgo);
+    if (hourly >= 5) {
+      return res.status(429).json({ error: 'Too many OTP requests for this number — try again in an hour' });
+    }
+    const { otpCode } = await db.createPhoneOtp(phoneE164);
+    const sent = await sendWhatsAppOtp(phoneE164, otpCode);
+    return res.json({
+      sent: true,
+      cooldownSeconds: OTP_COOLDOWN_SECONDS,
+      messageId: sent.messageId || undefined,
+    });
+  } catch (err) {
+    console.error(err);
+    return res.status(err.status || 500).json({
+      error: err.message || 'Failed to send WhatsApp OTP',
+      meta: err.metaBody || undefined,
+    });
+  }
+});
+
+router.post('/verify-whatsapp-otp', otpVerifyLimiter, async (req, res) => {
+  try {
+    if (!isWhatsAppCloudReady()) {
+      return res.status(503).json({ error: 'WhatsApp OTP is temporarily unavailable' });
+    }
+    const phoneE164 = normalizeIndianPhone(req.body?.phone);
+    const otp = String(req.body?.otp || req.body?.code || '').trim();
+    if (!phoneE164) {
+      return res.status(400).json({ error: 'Enter a valid Indian mobile number' });
+    }
+    if (!/^\d{6}$/.test(otp)) {
+      return res.status(400).json({ error: 'Enter the 6-digit OTP from WhatsApp' });
+    }
+    await db.verifyAndConsumePhoneOtp(phoneE164, otp);
+    const phoneVerificationToken = jwt.sign(
+      { purpose: 'phone_verification', phone_e164: phoneE164 },
+      JWT_SECRET,
+      { expiresIn: '15m' }
+    );
+    return res.json({
+      verified: true,
+      phone: phoneE164,
+      phoneVerificationToken,
+      expiresInSeconds: 15 * 60,
+    });
+  } catch (err) {
+    console.error(err);
+    return res.status(err.status || 500).json({
+      error: err.message || 'OTP verification failed',
+      attemptsLeft: err.attemptsLeft,
+    });
+  }
+});
+
 router.post('/register', authLimiter, async (req, res) => {
   try {
     const body = req.body || {};
@@ -88,6 +214,14 @@ router.post('/register', authLimiter, async (req, res) => {
         error: 'You must accept the Privacy Policy and Terms (DPDP consent) to create an account',
       });
     }
+    const phoneGate = requirePhoneVerificationToken(body);
+    const phoneE164 = phoneGate.phoneE164 || normalizeIndianPhone(body.phone) || String(body.phone || '').trim();
+    if (WHATSAPP_CLOUD_ENABLED && isWhatsAppCloudReady() && phoneE164) {
+      const taken = await db.findUserByPhone(phoneE164);
+      if (taken) {
+        return res.status(409).json({ error: 'This mobile number is already registered — sign in instead' });
+      }
+    }
     const certificateUrls = Array.isArray(body.certificateUrls) ? body.certificateUrls : [];
     if (role === 'doctor' && certificateUrls.length) {
       const cert = String(certificateUrls[0] || '');
@@ -105,7 +239,8 @@ router.post('/register', authLimiter, async (req, res) => {
       name: body.name,
       role,
       username: body.username,
-      phone: body.phone,
+      phone: phoneE164 || body.phone,
+      phoneVerified: phoneGate.phoneVerified,
       qualification: body.qualification,
       specialization: body.specialization,
       registrationNumber: body.registrationNumber,
