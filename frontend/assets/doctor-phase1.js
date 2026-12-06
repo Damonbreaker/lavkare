@@ -311,6 +311,7 @@
         tab: 'home',
         profileSub: 'identity',
         meetCollapsed: false,
+        consultTab: 'reports',
         consult: null,
         completedView: null,
         rejectModal: null,
@@ -641,7 +642,8 @@
     if (kind === 'confirm') {
       text = `LavKare: Your appointment ${a.bookingRef || ''} with ${S.profile.name} is CONFIRMED for ${a.date} ${fmtTime(a.time)}. Please open the patient app for check-in.`;
     } else if (kind === 'meet') {
-      text = `LavKare: Your Google Meet link for ${fmtTime(a.time)} (${a.bookingRef || ''}) is ready in the LavKare patient app.`;
+      const join = a.joinPath ? ` https://lavkare.in${a.joinPath}` : ' in the LavKare patient app';
+      text = `LavKare: Your consultation link for ${fmtTime(a.time)} (${a.bookingRef || ''}) is ready:${join}`;
     } else if (kind === 'checkin') {
       text = `LavKare reminder: Please Check In in the app (opens 15 min before ${fmtTime(a.time)}). Ref ${a.bookingRef || ''}.`;
     }
@@ -1010,39 +1012,72 @@
     const a = getAppt(c.apptId);
     if (!a) return '<p>Appointment missing</p>';
     const collapsed = S.ui.meetCollapsed;
+    const room = a.jitsiRoom || '';
+    const joinHint = a.joinPath ? `Patient join: ${a.joinPath}` : '';
+    const clinicalTabs = `
+      <div class="dk-mobile-tabs" role="tablist">
+        <button type="button" data-act="consult-tab" data-tab="reports" aria-selected="${(S.ui.consultTab || 'reports') === 'reports'}">Reports</button>
+        <button type="button" data-act="consult-tab" data-tab="rx" aria-selected="${(S.ui.consultTab || 'reports') === 'rx'}">Prescription</button>
+        <button type="button" data-act="consult-tab" data-tab="notes" aria-selected="${(S.ui.consultTab || 'reports') === 'notes'}">Notes</button>
+      </div>`;
     return `
       <div class="dk-consult" id="dkConsult">
         <div class="dk-consult-top">
           <button class="dk-iconbtn" data-act="exit-consult" aria-label="Back">${ic('back', 18)}</button>
           <h1>${esc(a.patientName)} · ${esc(c.consultationId)}</h1>
           ${paymentBadgeHTML(a, false)}
-          <button class="dk-iconbtn" data-act="toggle-meet" aria-label="Toggle video">${collapsed ? ic('expand', 18) : ic('collapse', 18)}</button>
+          <button class="dk-iconbtn" data-act="toggle-meet" aria-label="Minimize video">${collapsed ? ic('expand', 18) : ic('collapse', 18)}</button>
         </div>
-        <div class="dk-split">
-          <aside class="dk-meet ${collapsed ? 'collapsed' : ''}">
+        <div class="dk-split ${collapsed ? 'video-min' : ''}">
+          <aside class="dk-meet ${collapsed ? 'collapsed pip' : ''}" id="dkMeetPane">
             <div class="dk-meet-bar">
-              ${ic('video', 14)} Google Meet
+              ${ic('video', 14)} Consultation room
               <span id="dkCallTimer" style="margin-left:auto;font-variant-numeric:tabular-nums">${fmtTimer(c.callTimer || 0)}</span>
             </div>
             <div class="dk-meet-body">
-              <div class="dk-meet-preview">
-                <div class="dk-pip-demo"><span>Live preview · ${esc(a.patientName.split(' ')[0])}</span></div>
+              <div id="dkJitsiRoot" class="dk-jitsi-root"></div>
+              <div class="dk-pip-bar">
+                <strong>Live</strong>
+                <button class="dk-btn sm secondary" data-act="meet-mute" type="button">Mute</button>
+                <button class="dk-btn sm secondary" data-act="meet-cam" type="button">Camera</button>
+                <button class="dk-btn sm" data-act="toggle-meet" type="button">Expand</button>
               </div>
-              <div class="dk-meet-status">
-                <i>${ic('mic', 14)} Mic on</i>
-                <i>${ic('cam', 14)} Cam on</i>
+              <div class="dk-meet-actions">
+                <button class="dk-btn sm" data-act="toggle-meet" type="button">Minimize Video</button>
+                ${a.meetLink ? `<button class="dk-btn sm secondary" data-act="open-meet" data-url="${esc(a.meetLink)}" type="button">Open Meet</button>` : ''}
               </div>
-              <button class="dk-btn sm" style="width:auto;background:#fff;color:var(--dk-tint-2)" data-act="open-meet" data-url="${esc(a.meetLink || 'https://meet.google.com/new')}">
-                ${ic('external', 16)} Open Google Meet in PiP / New Window
-              </button>
-              <div class="dk-fine" style="opacity:.7;text-align:center;max-width:260px">Meet blocks iframe embeds — tap above to join the call in a pop-out window.</div>
+              <div class="dk-fine" style="opacity:.75;text-align:center">${esc(joinHint)}</div>
             </div>
           </aside>
-          <section class="dk-clinical">
-            ${c.stage === 'A' ? renderStageA(a, c) : renderStageB(a, c)}
+          <section class="dk-clinical" data-consult-tab="${esc(S.ui.consultTab || 'reports')}">
+            ${clinicalTabs}
+            <div class="dk-clinical-panels">
+              ${c.stage === 'A' ? renderStageA(a, c) : renderStageB(a, c)}
+            </div>
           </section>
         </div>
+        ${a.meetLink ? `<div class="dk-meet-float">
+          <button class="dk-btn sm" data-act="open-meet" data-url="${esc(a.meetLink)}" type="button">Open Meet</button>
+          <button class="dk-btn sm secondary" data-act="toggle-meet" type="button">Back to Workspace</button>
+        </div>` : ''}
       </div>`;
+  }
+
+  function mountConsultRoom() {
+    const a = getAppt(S.ui.consult?.apptId);
+    const el = document.getElementById('dkJitsiRoot');
+    if (!a || !el || !window.LavKareConsultRoom) return;
+    if (!a.jitsiRoom) {
+      el.innerHTML = `<div class="dk-pip-demo"><span>Room pending — ask patient to open their join link after payment.</span></div>`;
+      return;
+    }
+    LavKareConsultRoom.mount(el, {
+      roomName: a.jitsiRoom,
+      displayName: S.profile?.name || S.user?.name || 'Doctor',
+      subject: 'LavKare · ' + (a.bookingRef || a.id),
+    }).catch((err) => {
+      el.innerHTML = `<div class="dk-pip-demo"><span>${esc(err.message || 'Video unavailable')}</span></div>`;
+    });
   }
 
   function renderStageA(a, c) {
@@ -1302,7 +1337,7 @@
       <div class="dk-shell">
         <header class="dk-brandbar">
           <img src="/assets/lavkare-logo.png" alt="LavKare">
-          <span>Doctor · Phase 1</span>
+          <span>Doctor workspace</span>
         </header>
         ${inConsult ? renderConsult() : `
         <div class="dk-layout">
@@ -1318,6 +1353,11 @@
       <div class="dk-toast" id="dkToast" role="status"></div>`;
 
     document.body.classList.toggle('dk-consult-active', inConsult);
+    if (inConsult) {
+      requestAnimationFrame(() => mountConsultRoom());
+    } else if (window.LavKareConsultRoom) {
+      LavKareConsultRoom.destroy();
+    }
   }
 
   /* —— Actions —— */
@@ -1542,6 +1582,7 @@
       if (confirm('Leave consultation workspace? Progress in this session will be lost.')) {
         S.ui.consult = null;
         clearInterval(callTimerId);
+        if (window.LavKareConsultRoom) LavKareConsultRoom.destroy();
         updateDoctorStatus('available');
         save();
         render();
@@ -1550,11 +1591,37 @@
     }
     if (act === 'toggle-meet') {
       S.ui.meetCollapsed = !S.ui.meetCollapsed;
+      const pane = document.getElementById('dkMeetPane');
+      const split = document.querySelector('.dk-split');
+      if (pane && split) {
+        pane.classList.toggle('collapsed', S.ui.meetCollapsed);
+        pane.classList.toggle('pip', S.ui.meetCollapsed);
+        split.classList.toggle('video-min', S.ui.meetCollapsed);
+        return;
+      }
       render();
+      return;
+    }
+    if (act === 'meet-mute') {
+      if (window.LavKareConsultRoom) LavKareConsultRoom.toggleAudio();
+      return;
+    }
+    if (act === 'meet-cam') {
+      if (window.LavKareConsultRoom) LavKareConsultRoom.toggleVideo();
+      return;
+    }
+    if (act === 'consult-tab') {
+      S.ui.consultTab = btn.getAttribute('data-tab') || 'reports';
+      const clinical = document.querySelector('.dk-clinical');
+      if (clinical) clinical.setAttribute('data-consult-tab', S.ui.consultTab);
+      document.querySelectorAll('.dk-mobile-tabs button').forEach((b) => {
+        b.setAttribute('aria-selected', b.getAttribute('data-tab') === S.ui.consultTab ? 'true' : 'false');
+      });
       return;
     }
     if (act === 'open-meet') {
       const url = btn.getAttribute('data-url');
+      if (!url) return toast('No Google Meet URL configured');
       const w = window.open(url, 'lavkare-meet', 'popup=yes,width=960,height=640');
       if (!w) window.open(url, '_blank');
       toast('Google Meet opened');

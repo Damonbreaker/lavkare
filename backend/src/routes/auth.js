@@ -292,15 +292,20 @@ router.post('/register', authLimiter, async (req, res) => {
 
 router.post('/login', authLimiter, async (req, res) => {
   try {
-    const email = String(req.body.email || '').trim().toLowerCase();
+    const identifier = String(req.body.email || req.body.identifier || req.body.username || '').trim();
     const password = String(req.body.password || '');
-    if (!email || !password) return res.status(400).json({ error: 'Email and password required' });
-    const user = await db.findUserByEmail(email);
+    if (!identifier || !password) {
+      return res.status(400).json({ error: 'Email/username/mobile and password are required' });
+    }
+    const user = await db.findUserByLogin(identifier);
     if (!user) return res.status(401).json({ error: 'Invalid credentials' });
     const ok = await bcrypt.compare(password, user.password_hash);
     if (!ok) return res.status(401).json({ error: 'Invalid credentials' });
     const token = signUser(user);
-    await db.audit({ id: user.id, role: user.role }, 'auth.login', { email });
+    await db.audit({ id: user.id, role: user.role }, 'auth.login', {
+      email: user.email || null,
+      username: user.username || null,
+    });
     const needsDoctorDeclaration = user.role === 'doctor'
       && !(await db.hasConsent(user.id, 'doctor_declaration', POLICY_VERSION));
     return res.json({

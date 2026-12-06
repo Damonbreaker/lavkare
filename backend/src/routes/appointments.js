@@ -65,6 +65,17 @@ router.get('/', authRequired, async (req, res) => {
   }
 });
 
+/** Public temporary join gate — never exposes a permanent doctor Meet URL in lists. */
+router.get('/join/:token', async (req, res) => {
+  try {
+    const payload = await db.resolveJoinByToken(req.params.token);
+    res.json(payload);
+  } catch (err) {
+    console.error(err);
+    res.status(err.status || 500).json({ error: err.message || 'Join failed' });
+  }
+});
+
 router.get('/:id', authRequired, async (req, res) => {
   try {
     const raw = await db.getAppointmentRaw(req.params.id);

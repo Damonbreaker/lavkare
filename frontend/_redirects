@@ -11,3 +11,10 @@
 /front-desk  /coordinator/  301
 /doctors     /doctor/       301
 /patients    /patient/      301
+/refund-policy  /refund.html  301
+/refund-policy/ /refund.html  301
+/telemedicine-disclaimer  /telemedicine-disclaimer.html  301
+/telemedicine-disclaimer/ /telemedicine-disclaimer.html  301
+/disclaimer  /telemedicine-disclaimer.html  301
+/join        /join/         301
+/join/*      /join/index.html  200

@@ -46,6 +46,55 @@ function bookingRef() {
   return `LK-${n}`;
 }
 
+function newJoinToken() {
+  return crypto.randomBytes(24).toString('hex');
+}
+
+function newJitsiRoom() {
+  return `lavkare-${crypto.randomBytes(16).toString('hex')}`;
+}
+
+/** Appointment start Instant from date (YYYY-MM-DD) + time (HH:MM). */
+function appointmentStartMs(dateStr, timeStr) {
+  const d = String(dateStr || '').slice(0, 10);
+  const t = String(timeStr || '00:00').slice(0, 5);
+  const ms = Date.parse(`${d}T${t}:00+05:30`);
+  return Number.isFinite(ms) ? ms : NaN;
+}
+
+function joinWindowState(raw) {
+  const status = String(raw.status || '').toLowerCase();
+  const endedStatuses = new Set(['completed', 'cancelled', 'rejected_refund_due', 'rejected_unpaid']);
+  if (endedStatuses.has(status)) {
+    return { state: 'ended', message: 'Consultation ended' };
+  }
+  const paid = ['verified', 'verified_refund_due'].includes(String(raw.payment_status || raw.paymentStatus || ''));
+  const liveStatuses = new Set(['confirmed', 'checked_in', 'in_consultation']);
+  if (!paid || !liveStatuses.has(status)) {
+    if (!paid) return { state: 'pending_payment', message: 'Payment is required before joining' };
+    return { state: 'not_ready', message: 'Consultation not started yet' };
+  }
+  const startMs = appointmentStartMs(raw.date, raw.time);
+  if (!Number.isFinite(startMs)) {
+    return { state: 'active', message: 'Ready' };
+  }
+  const now = Date.now();
+  const openAt = startMs - 15 * 60 * 1000;
+  // Keep room open until marked completed/cancelled (fallback 3h after start)
+  const hardClose = startMs + 3 * 60 * 60 * 1000;
+  if (now < openAt) {
+    return {
+      state: 'too_early',
+      message: 'Consultation not started yet',
+      opensAt: new Date(openAt).toISOString(),
+    };
+  }
+  if (now > hardClose) {
+    return { state: 'ended', message: 'Consultation ended' };
+  }
+  return { state: 'active', message: 'Ready' };
+}
+
 async function initDb() {
   if (!DATABASE_URL) {
     usingMemory = true;
@@ -280,6 +329,19 @@ async function migrate() {
   await query(`CREATE INDEX IF NOT EXISTS phone_otps_phone_idx ON phone_otps (phone_e164, last_sent_at DESC)`);
   await query(`CREATE INDEX IF NOT EXISTS users_phone_digits_idx ON users ((regexp_replace(COALESCE(phone,''), '\\D', '', 'g')))`);
 
+  // Email is optional at registration — keep uniqueness only when present
+  try {
+    await query(`ALTER TABLE users ALTER COLUMN email DROP NOT NULL`);
+  } catch (_) {}
+  try {
+    await query(`ALTER TABLE users DROP CONSTRAINT IF EXISTS users_email_key`);
+  } catch (_) {}
+  await query(`
+    CREATE UNIQUE INDEX IF NOT EXISTS users_email_lower_uq
+    ON users (lower(email))
+    WHERE email IS NOT NULL AND btrim(email) <> ''
+  `);
+
   // Idempotent appointment extensions
   const apptCols = [
     ['patient_user_id', 'TEXT'],
@@ -301,10 +363,14 @@ async function migrate() {
     ['reschedule_status', "TEXT DEFAULT ''"],
     ['reschedule_window', "TEXT DEFAULT ''"],
     ['refund_eligible', 'BOOLEAN'],
+    ['join_token', 'TEXT'],
+    ['jitsi_room', 'TEXT'],
+    ['telemedicine_consent_at', 'TIMESTAMPTZ'],
   ];
   for (const [col, typ] of apptCols) {
     await query(`ALTER TABLE appointments ADD COLUMN IF NOT EXISTS ${col} ${typ}`);
   }
+  await query(`CREATE UNIQUE INDEX IF NOT EXISTS appointments_join_token_uq ON appointments (join_token) WHERE join_token IS NOT NULL`);
   await query(`ALTER TABLE doctor_payouts ADD COLUMN IF NOT EXISTS cashfree_order_note TEXT DEFAULT ''`);
   await query(`CREATE INDEX IF NOT EXISTS appointments_cashfree_order_idx ON appointments (cashfree_order_id) WHERE cashfree_order_id IS NOT NULL`);
   await query(`CREATE INDEX IF NOT EXISTS doctor_payouts_doctor_status_idx ON doctor_payouts (doctor_id, status)`);
@@ -419,11 +485,19 @@ function mapApptRow(r, opts = {}) {
     : r.date?.toISOString?.().slice(0, 10) || r.date;
 
   const dataExtra = (r.data && typeof r.data === 'object') ? { ...r.data } : {};
-  // Never let JSONB override gated Meet fields
+  // Never let JSONB override gated Meet / join fields
   delete dataExtra.meetLink;
   delete dataExtra.meetReleasedAt;
   delete dataExtra.meetAvailable;
   delete dataExtra.paymentStatus;
+  delete dataExtra.joinToken;
+  delete dataExtra.jitsiRoom;
+  const joinToken = r.join_token || '';
+  const jitsiRoom = r.jitsi_room || '';
+  const joinPath = joinToken ? `/join/${joinToken}` : '';
+  // Patients never receive the doctor's permanent Meet URL — only a temporary join path
+  const patientSafeMeet = '';
+  const staffMeet = meetLink;
   return {
     ...dataExtra,
     id: r.id,
@@ -431,6 +505,10 @@ function mapApptRow(r, opts = {}) {
     doctorUserId: r.doctor_user_id || null,
     bookingRef: r.booking_ref || '',
     consentId: r.consent_id || null,
+    telemedicineConsentAt: r.telemedicine_consent_at || null,
+    joinToken: role === 'patient' || role === 'doctor' || role === 'coordinator' ? joinToken : '',
+    joinPath,
+    jitsiRoom: (role === 'doctor' || role === 'coordinator' || (role === 'patient' && paid)) ? jitsiRoom : '',
     patientName: r.patient_name,
     patientPhone: dataExtra.patientPhone || dataExtra.phone || '',
     age: r.age,
@@ -451,9 +529,13 @@ function mapApptRow(r, opts = {}) {
     checkedInAt: r.checked_in_at || null,
     delayMinutes: r.delay_minutes != null ? Number(r.delay_minutes) : 0,
     delayNote: r.delay_note || '',
-    meetLink,
+    meetLink: role === 'patient' ? patientSafeMeet : staffMeet,
+    googleMeetUrl: role === 'patient'
+      ? (paid && meetReleased && meetLink ? '' : '') // never leak permanent Meet URL to patients
+      : staffMeet,
     meetReleasedAt: r.meet_released_at || null,
-    meetAvailable: !!(paid && meetReleased && (r.meet_link || '')),
+    meetAvailable: !!(paid && joinToken && ['confirmed', 'checked_in', 'in_consultation'].includes(String(r.status || ''))),
+    hasGoogleMeetFallback: !!(paid && meetReleased && (r.meet_link || '')),
     hasReports: !!r.has_reports,
     labs: r.labs || [],
     reportNote: r.report_note || '',
@@ -708,19 +790,47 @@ async function seedPostgres() {
 }
 
 async function findUserByEmail(email) {
-  if (usingMemory) return mem.users.find((u) => u.email.toLowerCase() === String(email).toLowerCase()) || null;
-  const res = await query('SELECT * FROM users WHERE lower(email) = lower($1) LIMIT 1', [email]);
+  const e = String(email || '').trim().toLowerCase();
+  if (!e) return null;
+  if (usingMemory) return mem.users.find((u) => String(u.email || '').toLowerCase() === e) || null;
+  const res = await query('SELECT * FROM users WHERE email IS NOT NULL AND lower(email) = lower($1) LIMIT 1', [e]);
   return res.rows[0] || null;
+}
+
+/** Resolve login identifier: email, @username, or Indian mobile. */
+async function findUserByLogin(identifier) {
+  const raw = String(identifier || '').trim();
+  if (!raw) return null;
+  if (raw.includes('@') && raw.includes('.')) {
+    const byEmail = await findUserByEmail(raw);
+    if (byEmail) return byEmail;
+  }
+  const byUser = await findUserByUsername(raw);
+  if (byUser) return byUser;
+  const { normalizeIndianPhone } = require('./phone');
+  const phone = normalizeIndianPhone(raw);
+  if (phone) {
+    const byPhone = await findUserByPhone(phone);
+    if (byPhone) return byPhone;
+  }
+  // Fallback: treat as email even without a TLD (legacy)
+  return findUserByEmail(raw);
 }
 
 async function createUser(input) {
   const { normalizeUsername, isValidUsername } = require('./username');
-  const email = String(input.email || '').trim().toLowerCase();
+  const emailRaw = String(input.email || '').trim().toLowerCase();
+  const email = emailRaw || null;
   const password = String(input.password || '');
   const name = String(input.name || '').trim();
   const role = String(input.role || 'patient');
-  if (!email || !password || password.length < 6 || !name) {
-    const err = new Error('Name, email, and password (min 6 chars) are required');
+  if (!password || password.length < 6 || !name) {
+    const err = new Error('Name and password (min 6 chars) are required');
+    err.status = 400;
+    throw err;
+  }
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    const err = new Error('Enter a valid email address or leave email blank');
     err.status = 400;
     throw err;
   }
@@ -730,7 +840,7 @@ async function createUser(input) {
     err.status = 400;
     throw err;
   }
-  if (await findUserByEmail(email)) {
+  if (email && await findUserByEmail(email)) {
     const err = new Error('Email already registered');
     err.status = 409;
     throw err;
@@ -739,7 +849,8 @@ async function createUser(input) {
   let username = normalizeUsername(providedUsername);
   const usernameWasProvided = !!providedUsername;
   if (!username) {
-    username = normalizeUsername(email.split('@')[0]) || uid('u').slice(0, 12);
+    const fromEmail = email ? email.split('@')[0] : '';
+    username = normalizeUsername(fromEmail || name) || uid('u').slice(0, 12);
   }
   if (!isValidUsername(username)) {
     const err = new Error('Username must be 3–32 chars: lowercase letters, numbers, . and _ only');
@@ -774,6 +885,16 @@ async function createUser(input) {
       err.status = 400;
       throw err;
     }
+    if (!String(input.qualification || '').trim()) {
+      const err = new Error('Qualification is required for doctors');
+      err.status = 400;
+      throw err;
+    }
+    if (!String(input.specialization || '').trim()) {
+      const err = new Error('Specialization is required for doctors');
+      err.status = 400;
+      throw err;
+    }
     const certs = input.certificateUrls || input.certificate_urls || [];
     if (!Array.isArray(certs) || !certs.length) {
       const err = new Error('Registration certificate upload is required for doctors');
@@ -788,6 +909,11 @@ async function createUser(input) {
     ? input.certificateUrls
     : (Array.isArray(input.certificate_urls) ? input.certificate_urls : []);
   const phoneNorm = normalizeIndianPhone(input.phone) || String(input.phone || '').trim();
+  if (!phoneNorm) {
+    const err = new Error('Mobile number is required');
+    err.status = 400;
+    throw err;
+  }
   const phone_verified = !!input.phoneVerified;
   const row = {
     id: uid('user'),
@@ -1253,10 +1379,11 @@ async function insertAppointmentPg(a) {
       payment_status, fee_amount, utr_number, payment_screenshot_url, meet_link, has_reports,
       labs, report_note, checked_in_status, checked_in_at, data,
       patient_user_id, doctor_user_id, booking_ref, consent_id, patient_refund_upi,
-      rejection_reason, delay_minutes, delay_note, meet_released_at
+      rejection_reason, delay_minutes, delay_note, meet_released_at,
+      join_token, jitsi_room, telemedicine_consent_at
     ) VALUES (
       $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17::jsonb,$18,$19,$20,$21::jsonb,
-      $22,$23,$24,$25,$26,$27,$28,$29,$30
+      $22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33
     ) ON CONFLICT (id) DO NOTHING`,
     [
       a.id, a.patientName, a.age || null, a.gender || null, a.weight || null, a.chiefComplaint || '',
@@ -1267,6 +1394,7 @@ async function insertAppointmentPg(a) {
       a.patientUserId || null, a.doctorUserId || null, a.bookingRef || bookingRef(),
       a.consentId || null, a.patientRefundUpi || '', a.rejectionReason || '',
       a.delayMinutes || 0, a.delayNote || '', a.meetReleasedAt || null,
+      a.joinToken || null, a.jitsiRoom || null, a.telemedicineConsentAt || null,
     ]
   );
   if (a.patientPhone) {
@@ -1301,6 +1429,9 @@ function toMemAppt(a) {
     rejection_reason: a.rejectionReason || '',
     meet_link: a.meetLink || '',
     meet_released_at: a.meetReleasedAt || null,
+    join_token: a.joinToken || null,
+    jitsi_room: a.jitsiRoom || null,
+    telemedicine_consent_at: a.telemedicineConsentAt || null,
     has_reports: !!a.hasReports,
     labs: a.labs || [],
     report_note: a.reportNote || '',
@@ -1343,6 +1474,11 @@ async function listAppointments({ viewerRole, patientUserId, doctorUserId } = {}
   }
   if (patientUserId) rows = rows.filter((r) => (r.patient_user_id || r.patientUserId) === patientUserId);
   if (doctorUserId) rows = rows.filter((r) => (r.doctor_user_id || r.doctorUserId) === doctorUserId);
+  // Backfill temporary join credentials for older appointments
+  rows = await Promise.all(rows.map(async (r) => {
+    if (r.join_token && r.jitsi_room) return r;
+    return ensureJoinCredentials(r);
+  }));
   const mapped = rows.map((r) => mapApptRow(r, { viewerRole }));
   return Promise.all(mapped.map(enrichAppointment));
 }
@@ -1350,12 +1486,14 @@ async function listAppointments({ viewerRole, patientUserId, doctorUserId } = {}
 async function getAppointment(id, viewerRole) {
   let mapped = null;
   if (usingMemory) {
-    const r = mem.appointments.find((x) => x.id === id);
+    let r = mem.appointments.find((x) => x.id === id);
+    if (r) r = await ensureJoinCredentials(r);
     mapped = r ? mapApptRow(r, { viewerRole }) : null;
   } else {
-    const res = await query('SELECT * FROM appointments WHERE id=$1', [id]);
+    let res = await query('SELECT * FROM appointments WHERE id=$1', [id]);
     if (!res.rows.length) return null;
-    mapped = mapApptRow(res.rows[0], { viewerRole });
+    const ensured = await ensureJoinCredentials(res.rows[0]);
+    mapped = mapApptRow(ensured, { viewerRole });
   }
   return enrichAppointment(mapped);
 }
@@ -1422,12 +1560,19 @@ async function createBooking(payload, actor, meta = {}) {
     userAgent: meta.userAgent,
   });
 
+  const joinToken = newJoinToken();
+  const jitsiRoom = newJitsiRoom();
+  const telemedicineConsentAt = new Date().toISOString();
+
   const a = {
     id: uid('apt'),
     patientUserId: actor.id,
     doctorUserId: doctor.id,
     bookingRef: ref,
     consentId: consentTele.id,
+    telemedicineConsentAt,
+    joinToken,
+    jitsiRoom,
     patientName: payload.patientName || actor.name || patientUser?.name,
     age: payload.age || null,
     gender: payload.gender || null,
@@ -1578,9 +1723,81 @@ async function setDelay(id, { minutes, note }, actor) {
   }, actor);
 }
 
+async function ensureJoinCredentials(raw) {
+  if (!raw) return raw;
+  let joinToken = raw.join_token || raw.joinToken || '';
+  let jitsiRoom = raw.jitsi_room || raw.jitsiRoom || '';
+  if (joinToken && jitsiRoom) return raw;
+  if (!joinToken) joinToken = newJoinToken();
+  if (!jitsiRoom) jitsiRoom = newJitsiRoom();
+  if (usingMemory) {
+    raw.join_token = joinToken;
+    raw.jitsi_room = jitsiRoom;
+    return raw;
+  }
+  await query(
+    `UPDATE appointments SET
+       join_token = COALESCE(NULLIF(join_token,''), $2),
+       jitsi_room = COALESCE(NULLIF(jitsi_room,''), $3),
+       updated_at = NOW()
+     WHERE id=$1`,
+    [raw.id, joinToken, jitsiRoom]
+  );
+  return getAppointmentRaw(raw.id);
+}
+
+async function resolveJoinByToken(token) {
+  const t = String(token || '').trim();
+  if (!t || t.length < 16) {
+    const err = new Error('Invalid consultation link');
+    err.status = 404;
+    throw err;
+  }
+  let raw;
+  if (usingMemory) {
+    raw = mem.appointments.find((a) => (a.join_token || a.joinToken) === t) || null;
+  } else {
+    const res = await query('SELECT * FROM appointments WHERE join_token=$1 LIMIT 1', [t]);
+    raw = res.rows[0] || null;
+  }
+  if (!raw) {
+    const err = new Error('Consultation link not found');
+    err.status = 404;
+    throw err;
+  }
+  raw = await ensureJoinCredentials(raw);
+  const window = joinWindowState(raw);
+  const doctor = await findUserById(raw.doctor_user_id || raw.doctorUserId);
+  const meetReleased = !!(raw.meet_released_at || raw.meetReleasedAt);
+  const googleMeetUrl = meetReleased && window.state === 'active'
+    ? (raw.meet_link || raw.meetLink || doctor?.default_meet_url || '')
+    : '';
+  return {
+    state: window.state,
+    message: window.message,
+    opensAt: window.opensAt || null,
+    appointment: {
+      id: raw.id,
+      bookingRef: raw.booking_ref || raw.bookingRef || '',
+      date: typeof raw.date === 'string' ? raw.date.slice(0, 10) : raw.date?.toISOString?.().slice(0, 10),
+      time: raw.time,
+      mode: raw.mode,
+      status: raw.status,
+      patientName: raw.patient_name || raw.patientName || '',
+      doctorName: doctor?.name || '',
+      doctorSpecialization: doctor?.specialization || '',
+    },
+    jitsiRoom: window.state === 'active' ? (raw.jitsi_room || raw.jitsiRoom || '') : '',
+    googleMeetUrl: googleMeetUrl || '',
+    joinPath: `/join/${raw.join_token || raw.joinToken}`,
+  };
+}
+
 async function releaseMeet(id, actor, meetLinkOverride) {
+  const raw0 = await getAppointmentRaw(id);
+  if (!raw0) return null;
+  await ensureJoinCredentials(raw0);
   const raw = await getAppointmentRaw(id);
-  if (!raw) return null;
   const paymentStatus = raw.payment_status || raw.paymentStatus;
   if (paymentStatus !== 'verified') {
     const err = new Error('Meet link can only be shared for verified paid appointments');
@@ -1593,7 +1810,7 @@ async function releaseMeet(id, actor, meetLinkOverride) {
     meet = doctor?.default_meet_url || '';
   }
   if (!meet) {
-    const err = new Error('No Meet URL configured');
+    const err = new Error('No Meet URL configured — patients can still join via the LavKare consultation room');
     err.status = 400;
     throw err;
   }
@@ -2416,10 +2633,13 @@ module.exports = {
   initDb,
   useMemory,
   findUserByEmail,
+  findUserByLogin,
   findUserById,
   findUserByUsername,
   findUserByPhone,
   createUser,
+  resolveJoinByToken,
+  ensureJoinCredentials,
   createPhoneOtp,
   getLatestPhoneOtp,
   countPhoneOtpsSince,

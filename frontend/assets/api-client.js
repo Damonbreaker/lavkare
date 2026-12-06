@@ -57,11 +57,17 @@
       }
       return data;
     },
-    login(email, password) {
-      return this.request('/api/auth/login', { method: 'POST', body: { email, password } }).then((data) => {
+    login(emailOrId, password) {
+      return this.request('/api/auth/login', {
+        method: 'POST',
+        body: { email: emailOrId, identifier: emailOrId, password },
+      }).then((data) => {
         this.setSession(data.token, data.user);
         return data;
       });
+    },
+    joinAppointment(token) {
+      return this.request('/api/appointments/join/' + encodeURIComponent(token));
     },
     register(body) {
       return this.request('/api/auth/register', { method: 'POST', body }).then((data) => {

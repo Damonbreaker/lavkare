@@ -3,7 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>LavKare — Login</title>
+<title>Sign in or create account — LavKare</title>
+<meta name="description" content="Sign in to LavKare or create a patient or doctor account with WhatsApp OTP verification.">
+<meta property="og:title" content="LavKare — Sign in">
+<meta property="og:description" content="Book registered doctors for teleconsultation and clinic OPD on LavKare.">
+<meta property="og:url" content="https://lavkare.in/login/">
+<meta property="og:type" content="website">
+<meta property="og:image" content="https://lavkare.in/assets/lavkare-logo.png">
 <meta name="theme-color" content="#F1F5F7">
 <link rel="icon" href="/assets/favicon.png" type="image/png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -37,6 +43,8 @@
   .err{color:#B8001A;font-size:13px;min-height:18px;margin:0 0 8px;line-height:1.4;overflow-wrap:anywhere}
   .field-err{color:#B8001A;font-size:12px;margin:-8px 0 10px;line-height:1.35;min-height:0}
   .field-ok{color:#0B6E79;font-size:12px;margin:-8px 0 10px}
+  .req{color:#B8001A;font-weight:700;margin-left:2px}
+  .opt{color:var(--muted);font-weight:500}
   .wa-block{margin:0 0 12px;padding:12px;border:1px solid var(--line);border-radius:12px;background:rgba(11,110,121,.04)}
   .wa-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px}
   .wa-btn{min-height:40px;border:0;border-radius:10px;background:var(--tint);color:#fff;font:inherit;font-weight:650;font-size:13px;padding:0 12px;cursor:pointer}
@@ -76,7 +84,7 @@
       <button type="button" id="tabSignup" aria-selected="false">Create account</button>
     </div>
     <h1 id="title">Sign in</h1>
-    <p id="sub">Open your patient, doctor, or coordinator portal.</p>
+    <p id="sub">Access your LavKare portal.</p>
     <div class="err" id="err"></div>
     <label for="role">I am a</label>
     <select id="role">
@@ -85,13 +93,14 @@
       <option value="coordinator" id="roleCoordinator">Coordinator (sign in only)</option>
     </select>
     <div id="signupExtra" style="display:none">
-      <label for="name">Full name</label>
-      <input id="name" autocomplete="name" placeholder="Your name">
-      <label for="username">Username</label>
-      <input id="username" placeholder="your.username" autocomplete="username" inputmode="lowercase">
+      <label for="name">Full Name<span class="req" aria-hidden="true">*</span></label>
+      <input id="name" autocomplete="name" placeholder="Your full name" required>
+      <div class="field-err" id="nameErr"></div>
+      <label for="username">Username<span class="req" aria-hidden="true">*</span></label>
+      <input id="username" placeholder="your.username" autocomplete="username" inputmode="text" required>
       <div class="field-err" id="usernameErr"></div>
-      <label for="phone">Mobile number</label>
-      <input id="phone" type="tel" placeholder="10-digit Indian mobile" autocomplete="tel" inputmode="tel">
+      <label for="phone">Mobile Number<span class="req" aria-hidden="true">*</span></label>
+      <input id="phone" type="tel" placeholder="10-digit Indian mobile" autocomplete="tel" inputmode="tel" required>
       <div id="waOtpBlock" class="wa-block" style="display:none">
         <div class="wa-row" style="margin-top:0">
           <button type="button" class="wa-btn" id="waSendBtn">Send WhatsApp OTP</button>
@@ -99,14 +108,14 @@
           <button type="button" class="wa-change" id="waChangeBtn">Change</button>
         </div>
         <div class="wa-row">
-          <input id="waOtpInput" type="text" inputmode="numeric" maxlength="6" placeholder="6-digit OTP" style="flex:1;margin-bottom:0;min-width:120px" disabled>
+          <input id="waOtpInput" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="one-time-code" placeholder="6-digit OTP" style="flex:1;margin-bottom:0;min-width:120px" disabled>
           <button type="button" class="wa-btn secondary" id="waVerifyBtn" disabled>Verify</button>
         </div>
         <div class="field-ok" id="waOtpStatus" style="margin:8px 0 0"></div>
         <div class="field-err" id="waOtpErr" style="margin:4px 0 0"></div>
       </div>
       <div class="doc-only" id="docFields">
-        <label for="medicalStream">Medical System / Stream</label>
+        <label for="medicalStream">Medical System / Stream<span class="req" aria-hidden="true">*</span></label>
         <select id="medicalStream">
           <option value="allopathy">Modern Medicine / Allopathy</option>
           <option value="dentistry">Dentistry</option>
@@ -119,63 +128,57 @@
         </select>
         <div class="row2">
           <div>
-            <label for="qualification">Qualification</label>
-            <select id="qualification"></select>
+            <label for="qualification">Qualification<span class="req" aria-hidden="true">*</span></label>
+            <select id="qualification" required></select>
           </div>
           <div>
-            <label for="specialization">Specialization</label>
-            <input id="specialization" placeholder="e.g. General Physician">
+            <label for="specialization">Specialization<span class="req" aria-hidden="true">*</span></label>
+            <input id="specialization" placeholder="e.g. General Physician" required>
+            <div class="field-err" id="specErr"></div>
           </div>
         </div>
         <div class="row2">
           <div>
-            <label for="regNo">Registration No.</label>
-            <input id="regNo" placeholder="Council registration number">
+            <label for="regNo">Doctor Registration No.<span class="req" aria-hidden="true">*</span></label>
+            <input id="regNo" placeholder="Council registration number" required>
+            <div class="field-err" id="regErr"></div>
           </div>
           <div>
-            <label for="council">Council</label>
+            <label for="council">Council<span class="req" aria-hidden="true">*</span></label>
             <select id="council"></select>
           </div>
         </div>
         <div class="row2">
           <div>
-            <label for="regYear">Year of Registration <span style="font-weight:500">(optional)</span></label>
-            <input id="regYear" type="number" min="1950" max="2099" placeholder="YYYY">
+            <label for="regYear">Year of Registration <span class="opt">(optional)</span></label>
+            <input id="regYear" type="number" inputmode="numeric" min="1950" max="2099" placeholder="YYYY">
           </div>
           <div>
-            <label for="hprId">ABDM HPR ID <span style="font-weight:500">(optional, 14 digits)</span></label>
+            <label for="hprId">HPR ID <span class="opt">(optional)</span></label>
             <input id="hprId" inputmode="numeric" maxlength="14" placeholder="14-digit HPR ID">
           </div>
         </div>
-        <label for="certificate">Registration Certificate <span style="font-weight:500">(JPG, PNG, or PDF · max 5MB)</span></label>
-        <input id="certificate" type="file" accept="image/jpeg,image/png,application/pdf,.jpg,.jpeg,.png,.pdf">
+        <label for="certificate">Registration Certificate<span class="req" aria-hidden="true">*</span> <span class="opt">(JPG/PNG/PDF · max 5MB)</span></label>
+        <input id="certificate" type="file" accept="image/jpeg,image/png,application/pdf,.jpg,.jpeg,.png,.pdf" required>
         <div class="field-err" id="certErr"></div>
-        <p class="hint" style="margin-top:0">Doctors stay <strong>pending</strong> until a coordinator approves registration. Auto-checks (registry / QR / OCR) run when configured.</p>
+        <p class="hint" style="margin-top:0">Doctor accounts need coordinator approval before clinical features unlock.</p>
       </div>
       <label class="hint" style="display:flex;gap:10px;align-items:flex-start;margin:4px 0 12px;cursor:pointer">
-        <input id="privacyConsent" type="checkbox" style="width:18px;height:18px;margin-top:2px;flex-shrink:0">
-        <span>I have read and accept the <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a> and <a href="/terms" target="_blank" rel="noopener">Terms</a> (DPDP consent). Unchecked by default.</span>
+        <input id="privacyConsent" type="checkbox" style="width:18px;height:18px;margin-top:2px;flex-shrink:0" required>
+        <span>I accept the <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a> and <a href="/terms" target="_blank" rel="noopener">Terms</a>.</span>
       </label>
     </div>
-    <label for="email">Email</label>
-    <input id="email" type="email" autocomplete="email" placeholder="you@email.com">
-    <label for="password">Password</label>
-    <input id="password" type="password" autocomplete="current-password" placeholder="••••••••">
+    <label for="email" id="emailLabel">Email or username</label>
+    <input id="email" type="text" autocomplete="username" placeholder="email, @username, or mobile">
+    <div class="field-err" id="emailErr"></div>
+    <label for="password">Password<span class="req" id="passwordReq" aria-hidden="true" style="display:none">*</span></label>
+    <input id="password" type="password" autocomplete="current-password" placeholder="••••••••" required>
+    <div class="field-err" id="passwordErr"></div>
     <button id="go" type="button">Continue</button>
   </main>
   </div>
-  <footer class="lk-login-foot">
-    <p><strong>LavKare</strong> — Operated by <strong>JATIN PRATAP SINGH</strong> (Sole Proprietorship)</p>
-    <p>Email: <span class="lk-plain">jatinpratapsingh123<span>@</span>gmail.com</span></p>
-    <p>Phone: <span class="lk-plain">+91 7905104118</span> · <span class="lk-plain">7905104118</span></p>
-    <p>Udyam <strong>UDYAM-UP-29-0271619</strong> · L-1206, Urban Royale Aditya World City, Block NH-24, Aditya World City Road, Shahpur Bamheta, Ghaziabad, Uttar Pradesh - 201002</p>
-    <p class="links">
-      <a href="/contact">Contact Us</a>
-      <a href="/terms">Terms &amp; Conditions</a>
-      <a href="/privacy">Privacy Policy</a>
-      <a href="/refund">Refund &amp; Cancellation Policy</a>
-    </p>
-  </footer>
+  <footer class="lk-login-foot" id="loginFoot"></footer>
+  <script src="/assets/legal-entity.js"></script>
   <script src="/assets/api-client.js"></script>
   <script src="/assets/whatsapp-otp.js"></script>
   <script>
@@ -323,16 +326,27 @@
         document.getElementById('tabSignup').setAttribute('aria-selected', signup ? 'true' : 'false');
         document.getElementById('title').textContent = signup ? 'Create account' : 'Sign in';
         document.getElementById('sub').textContent = signup
-          ? 'Patients can start immediately. Doctors need coordinator approval.'
-          : 'Open your patient, doctor, or coordinator portal.';
+          ? 'Patients start immediately. Doctors need approval.'
+          : 'Access your LavKare portal.';
         document.getElementById('signupExtra').style.display = signup ? 'block' : 'none';
         goBtn.textContent = signup ? 'Create account' : 'Continue';
         document.getElementById('password').autocomplete = signup ? 'new-password' : 'current-password';
+        document.getElementById('emailLabel').innerHTML = signup
+          ? 'Email <span class="opt">(Optional)</span>'
+          : 'Email, username, or mobile';
+        emailEl.type = signup ? 'email' : 'text';
+        emailEl.placeholder = signup ? 'you@email.com' : 'email, @username, or mobile';
+        emailEl.autocomplete = signup ? 'email' : 'username';
+        emailEl.required = false;
+        document.getElementById('passwordReq').style.display = signup ? 'inline' : 'none';
         if (coordOpt) coordOpt.disabled = signup;
         if (signup && roleEl.value === 'coordinator') roleEl.value = 'patient';
         syncDocFields();
         syncWaVisibility();
         syncCreateEnabled();
+      }
+      if (window.LavKareLegal) {
+        document.getElementById('loginFoot').innerHTML = LavKareLegal.footerHTML('lk-login-foot-inner');
       }
       function syncDocFields() {
         const show = mode === 'signup' && roleEl.value === 'doctor';
@@ -436,10 +450,15 @@
         else location.href = map[role] || '/';
       }
 
+      let submitting = false;
       async function submit() {
+        if (submitting) return;
         const err = document.getElementById('err');
         err.textContent = '';
         err.style.color = '#B8001A';
+        document.getElementById('emailErr').textContent = '';
+        document.getElementById('passwordErr').textContent = '';
+        document.getElementById('nameErr').textContent = '';
         try {
           if (mode === 'signup') {
             if (roleEl.value === 'coordinator') {
@@ -447,24 +466,39 @@
               return;
             }
             if (!document.getElementById('privacyConsent').checked) {
-              err.textContent = 'Please accept the Privacy Policy and Terms to create an account.';
+              err.textContent = 'Please accept the Privacy Policy and Terms.';
+              return;
+            }
+            const name = document.getElementById('name').value.trim();
+            if (!name) {
+              document.getElementById('nameErr').textContent = 'Full name is required';
               return;
             }
             if (!usernameAvailable) {
-              err.textContent = 'Please choose an available username before creating your account.';
+              err.textContent = 'Please choose an available username.';
               return;
             }
             if (!waOtp.requireOk()) {
-              err.textContent = 'Please verify your mobile number with WhatsApp OTP first.';
+              err.textContent = 'Verify your mobile number with WhatsApp OTP first.';
+              return;
+            }
+            const password = document.getElementById('password').value;
+            if (!password || password.length < 6) {
+              document.getElementById('passwordErr').textContent = 'Password must be at least 6 characters';
+              return;
+            }
+            const emailVal = emailEl.value.trim();
+            if (emailVal && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailVal)) {
+              document.getElementById('emailErr').textContent = 'Enter a valid email or leave blank';
               return;
             }
             const phoneNorm = (window.LavKareWhatsAppOtp.normalizePhone(document.getElementById('phone').value)
               || document.getElementById('phone').value.trim());
             const body = {
               role: roleEl.value,
-              email: emailEl.value.trim(),
-              password: document.getElementById('password').value,
-              name: document.getElementById('name').value.trim(),
+              email: emailVal || null,
+              password,
+              name,
               username: normalizeLocalUsername(usernameEl.value),
               phone: phoneNorm,
               phoneVerificationToken: waOtp.getToken() || undefined,
@@ -488,20 +522,21 @@
                 }
                 body.hprId = hpr;
               }
+              if (!body.specialization) {
+                document.getElementById('specErr').textContent = 'Specialization is required';
+                return;
+              }
               if (!body.registrationNumber) {
-                err.textContent = 'Registration number is required for doctors';
+                document.getElementById('regErr').textContent = 'Registration number is required';
                 return;
               }
               if (!certificateDataUrl) {
-                err.textContent = 'Please upload your registration certificate (JPG, PNG, or PDF, max 5MB)';
+                certErr.textContent = 'Upload your registration certificate (JPG, PNG, or PDF, max 5MB)';
                 return;
               }
               body.certificateUrls = [certificateDataUrl];
             }
-            if (!body.name || !body.email || !body.password) {
-              err.textContent = 'Name, email, and password are required';
-              return;
-            }
+            submitting = true;
             goBtn.disabled = true;
             const data = await LavKareAPI.register(body);
             if (data.user.role === 'doctor' && data.user.verificationStatus !== 'approved') {
@@ -512,12 +547,21 @@
             }
             routeAfter(data);
           } else {
-            const data = await LavKareAPI.login(emailEl.value.trim(), document.getElementById('password').value);
+            const idVal = emailEl.value.trim();
+            const password = document.getElementById('password').value;
+            if (!idVal || !password) {
+              err.textContent = 'Enter your email/username/mobile and password';
+              return;
+            }
+            submitting = true;
+            goBtn.disabled = true;
+            const data = await LavKareAPI.login(idVal, password);
             routeAfter(data);
           }
         } catch (e) {
           err.style.color = '#B8001A';
-          err.textContent = e.message || 'Sign-in failed. Please try again or contact support.';
+          err.textContent = e.message || 'Sign-in failed. Please try again.';
+          submitting = false;
           syncCreateEnabled();
         }
       }

@@ -129,6 +129,7 @@
     },
     pay: null, // { appointmentId, payment payload }
     payBusy: false,
+    bookBusy: false,
     mapsKey: '',
     abdmSandbox: true,
     abdmConfigured: false,
@@ -193,33 +194,29 @@
     const next = upcoming[0];
     return `
       <h1 class="pt-h1">Your care</h1>
-      <p class="pt-sub">Book verified doctors, pay via UPI, and join online OPD when your Meet link is released.</p>
+      <p class="pt-sub">Book a doctor, pay securely, and join your consultation when it opens.</p>
       ${S.error ? `<div class="pt-alert">${esc(S.error)}</div>` : ''}
-      ${next ? renderApptCard(next, true) : `<div class="pt-card pt-empty">No active appointments. Book a doctor below.</div>`}
+      ${next ? renderApptCard(next, true) : `<div class="pt-card pt-empty">No active appointments.</div>`}
       <div class="pt-card">
         <h2>Quick triage</h2>
-        <p class="pt-fine">Describe symptoms in English or Hinglish. This is not a diagnosis.</p>
-        <div class="pt-field"><textarea id="triageIn" placeholder="e.g. 2 din se bukhar aur khansi">${esc(S.triage.input)}</textarea></div>
+        <p class="pt-fine">One-line symptom note for the doctor (not a diagnosis).</p>
+        <div class="pt-field"><textarea id="triageIn" placeholder="e.g. fever and cough for 2 days">${esc(S.triage.input)}</textarea></div>
         <button class="pt-btn secondary" data-act="triage" ${S.triage.loading ? 'disabled' : ''}>${S.triage.loading ? 'Checking…' : 'Get doctor brief'}</button>
         ${S.triage.result ? renderTriage(S.triage.result) : ''}
       </div>
-      <div class="pt-card" style="margin-top:12px">
-        <h2>Link ABHA ${S.abdmSandbox ? '<span class="pt-pill warn">Sandbox</span>' : ''}</h2>
-        <p class="pt-fine">${S.abdmSandbox
-          ? 'ABDM Sandbox mode — enter an ABHA number/address for testing. Real patient ABHA OTP is not sent to Sandbox.'
-          : 'Link your Ayushman Bharat Health Account (ABHA) to your LavKare profile.'}</p>
+      ${S.abdmConfigured ? `<div class="pt-card" style="margin-top:12px">
+        <h2>Link ABHA ${S.user?.role === 'coordinator' || location.search.includes('dev=1') ? (S.abdmSandbox ? '<span class="pt-pill warn">Sandbox</span>' : '') : ''}</h2>
+        <p class="pt-fine">Optional Ayushman Bharat Health Account link.</p>
         ${S.user?.abhaVerified
           ? `<div class="pt-pill ok">ABHA linked${S.user.abhaAddress || S.user.abhaNumber ? ': ' + esc(S.user.abhaAddress || S.user.abhaNumber) : ''}</div>`
-          : (S.user?.abhaNumber || S.user?.abhaAddress
-            ? `<div class="pt-fine">Saved: <strong>${esc(S.user.abhaAddress || S.user.abhaNumber)}</strong> · pending full verification</div>`
-            : '')}
+          : ''}
         <div class="pt-field" style="margin-top:8px">
-          <input id="abhaIn" placeholder="14-digit ABHA or name@sbx" value="${esc(S.abhaInput || '')}">
+          <input id="abhaIn" placeholder="14-digit ABHA or ABHA address" value="${esc(S.abhaInput || '')}">
         </div>
-        <button class="pt-btn secondary" data-act="link-abha" ${S.abhaBusy || !S.abdmConfigured ? 'disabled' : ''}>
-          ${S.abhaBusy ? 'Linking…' : (S.abdmConfigured ? 'Link ABHA' : 'ABDM not configured')}
+        <button class="pt-btn secondary" data-act="link-abha" ${S.abhaBusy ? 'disabled' : ''}>
+          ${S.abhaBusy ? 'Linking…' : 'Link ABHA'}
         </button>
-      </div>
+      </div>` : ''}
       <div class="pt-row" style="margin-top:8px">
         <button class="pt-btn" data-act="tab" data-v="book">Book appointment</button>
       </div>`;
@@ -237,11 +234,13 @@
     const delay = a.delayMinutes > 0
       ? `<div class="pt-alert warn">Clinic delay +${esc(a.delayMinutes)} min${a.delayNote ? ' — ' + esc(a.delayNote) : ''}</div>`
       : '';
-    const meet = a.meetAvailable && a.meetLink
-      ? `<a class="pt-btn sm" href="${esc(a.meetLink)}" target="_blank" rel="noopener">Join Google Meet</a>`
+    const meet = a.joinPath && a.meetAvailable
+      ? `<a class="pt-btn sm" href="${esc(a.joinPath)}">Join consultation</a>`
       : (a.paymentStatus === 'verified' && String(a.mode).includes('Online')
-        ? `<span class="pt-fine">Meet link will appear when front desk shares it (~5 min before).</span>`
-        : '');
+        ? `<span class="pt-fine">Join opens 15 minutes before your slot.</span>`
+        : (a.joinPath && a.paymentStatus === 'verified'
+          ? `<a class="pt-btn sm secondary" href="${esc(a.joinPath)}">Consultation link</a>`
+          : ''));
     const payActions = ['pending_payment', 'rejected_unpaid'].includes(a.status) || a.paymentStatus === 'unpaid' || a.paymentStatus === 'rejected_unpaid'
       ? `<button class="pt-btn sm" data-act="open-pay" data-id="${esc(a.id)}">Pay Now</button>`
       : '';
@@ -284,7 +283,7 @@
       : '—';
     return `
       <h1 class="pt-h1">Book OPD</h1>
-      <p class="pt-sub">Verified doctors only. Registration number is shown before you confirm.</p>
+      <p class="pt-sub">Choose a verified doctor and confirm your slot.</p>
       <div class="pt-card">
         <h2>Choose doctor</h2>
         <div class="pt-stack" style="display:grid;gap:8px">
@@ -326,13 +325,13 @@
         </div>
         <label class="pt-check" style="margin-top:10px">
           <input type="checkbox" id="bkTeleConsent" ${S.book.teleConsent ? 'checked' : ''}>
-          <span>I consent to teleconsultation / OPD under India’s Telemedicine Practice Guidelines and DPDP Act with ${esc(d?.name || 'the doctor')}. I understand this is not for emergencies (call 112/108). I accept the <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a>, <a href="/terms" target="_blank" rel="noopener">Terms</a>, and <a href="/disclaimer" target="_blank" rel="noopener">Disclaimer</a>.</span>
+          <span>I consent to telemedicine/OPD with ${esc(d?.name || 'the doctor')} (not for emergencies — call 112/108). <a href="/telemedicine-disclaimer" target="_blank" rel="noopener">Disclaimer</a></span>
         </label>
         <label class="pt-check" style="margin-top:10px">
           <input type="checkbox" id="bkHonestyConsent" ${S.book.honestyConsent ? 'checked' : ''}>
-          <span><strong>Payment Declaration:</strong> I will pay via Cashfree. Cancel/reschedule with refund eligibility ≥ <strong>6 hours</strong> before; reschedule requests allowed until <strong>2 hours</strong> before (if rejected under 6h: non-refundable). Doctor cancel/no-join → 100% auto refund in 7–10 working days (<a href="/refund" target="_blank" rel="noopener">Refund Policy</a>).</span>
+          <span>I agree to pay via Cashfree and the <a href="/refund-policy" target="_blank" rel="noopener">Refund Policy</a>.</span>
         </label>
-        <button class="pt-btn" style="margin-top:14px" data-act="confirm-book" ${!(S.book.teleConsent && S.book.honestyConsent && d) ? 'disabled' : ''}>Confirm &amp; Pay Now</button>
+        <button class="pt-btn" style="margin-top:14px" data-act="confirm-book" ${!(S.book.teleConsent && S.book.honestyConsent && d) || S.bookBusy ? 'disabled' : ''}>${S.bookBusy ? 'Booking…' : 'Confirm &amp; Pay Now'}</button>
       </div>`;
   }
 
@@ -341,12 +340,12 @@
     if (!p) return `<div class="pt-empty">Nothing to pay.</div>`;
     return `
       <h1 class="pt-h1">Pay consultation fee</h1>
-      <p class="pt-sub">Secure checkout via Cashfree · ₹${esc(p.amount)} · Ref <strong>${esc(p.bookingRef)}</strong></p>
+      <p class="pt-sub">Cashfree checkout · ₹${esc(p.amount)} · Ref <strong>${esc(p.bookingRef)}</strong></p>
       <div class="pt-card">
         <div class="pt-fine">Doctor: ${esc(p.payeeName || '—')}</div>
         <div class="pt-fine">Reg ${esc(p.doctorRegistration || '—')} · ${esc(p.doctorCouncil || '')}</div>
         <div style="margin:18px 0;font-size:28px;font-weight:800;letter-spacing:-.02em;color:#0A5A63">₹${esc(p.amount)}</div>
-        <p class="pt-fine">You will be redirected to Cashfree to pay with UPI, cards, or netbanking. After a successful payment, your appointment is confirmed and the Meet link unlocks automatically for online visits.</p>
+        <p class="pt-fine">Pay with UPI, cards, or netbanking. Online join unlocks after payment.</p>
         <button class="pt-btn" style="margin-top:14px" data-act="pay-cashfree" ${S.payBusy ? 'disabled' : ''}>${S.payBusy ? 'Opening checkout…' : 'Pay Now'}</button>
         <button class="pt-btn ghost" data-act="tab" data-v="visits">Back to visits</button>
       </div>`;
@@ -468,6 +467,7 @@
       return;
     }
     if (act === 'confirm-book') {
+      if (S.bookBusy) return;
       S.book.mode = $('#bkMode')?.value || S.book.mode;
       S.book.date = $('#bkDate')?.value || S.book.date;
       S.book.time = $('#bkTime')?.value || S.book.time;
@@ -477,8 +477,10 @@
       S.book.teleConsent = !!$('#bkTeleConsent')?.checked;
       S.book.honestyConsent = !!$('#bkHonestyConsent')?.checked;
       if (!S.book.teleConsent || !S.book.honestyConsent) {
-        return toast('Both consent checkboxes are required');
+        return toast('Telemedicine consent and payment agreement are required');
       }
+      S.bookBusy = true;
+      render();
       try {
         const result = await api.bookAppointment({
           doctorUserId: S.book.doctorId,
@@ -496,13 +498,14 @@
         });
         S.pay = Object.assign({ appointmentId: result.appointment.id }, result.payment);
         S.tab = 'pay';
-        toast('Booking created — pay securely with Cashfree');
+        toast('Booking created — complete payment');
         await refresh();
         S.tab = 'pay';
-        render();
       } catch (err) {
         toast(err.message || 'Booking failed');
       }
+      S.bookBusy = false;
+      render();
       return;
     }
     if (act === 'open-pay') {
@@ -518,6 +521,7 @@
       return;
     }
     if (act === 'pay-cashfree') {
+      if (S.payBusy) return;
       if (!S.pay?.appointmentId) return toast('Missing appointment');
       if (typeof window.Cashfree !== 'function') {
         return toast('Payment SDK still loading — try again in a moment');

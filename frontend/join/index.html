@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Join consultation — LavKare</title>
+<meta name="description" content="Temporary LavKare consultation join link. Valid only for your confirmed appointment window.">
+<meta name="robots" content="noindex,nofollow">
+<meta name="theme-color" content="#F1F5F7">
+<link rel="icon" href="/assets/favicon.png" type="image/png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;600;700&display=swap" rel="stylesheet">
+<link rel="manifest" href="/manifest.webmanifest">
+<style>
+  :root{--tint:#0B6E79;--ink:#0F172A;--muted:rgba(15,23,42,.62);--line:rgba(15,23,42,.1);--bg:#F1F5F7}
+  *{box-sizing:border-box}
+  body{margin:0;min-height:100vh;font-family:"DM Sans",system-ui,sans-serif;color:var(--ink);background:var(--bg)}
+  .wrap{max-width:960px;margin:0 auto;padding:16px}
+  .brand{display:flex;align-items:center;gap:10px;margin-bottom:14px}
+  .brand img{height:32px}
+  .card{background:#fff;border:1px solid var(--line);border-radius:16px;padding:20px;box-shadow:0 8px 24px rgba(15,23,42,.06)}
+  h1{margin:0 0 6px;font-size:22px;letter-spacing:-.02em}
+  .sub{margin:0 0 14px;color:var(--muted);font-size:14px;line-height:1.45}
+  .state{padding:14px 16px;border-radius:12px;background:rgba(11,110,121,.08);font-weight:650}
+  .state.warn{background:#FFF4E5;color:#9A5B00}
+  .state.bad{background:#FDE8EC;color:#B8001A}
+  .workspace{display:grid;grid-template-columns:1fr;gap:12px;min-height:70vh}
+  @media(min-width:900px){.workspace{grid-template-columns:1fr 1fr}}
+  .video-pane{position:relative;background:#0b3d44;border-radius:16px;overflow:hidden;min-height:280px}
+  .video-pane.minimized{position:fixed;right:12px;bottom:12px;width:min(320px,92vw);min-height:0;height:72px;z-index:50;border-radius:14px;box-shadow:0 12px 32px rgba(0,0,0,.28)}
+  .video-pane.minimized #jitsiRoot{display:none}
+  .pip-bar{display:none;align-items:center;gap:8px;padding:10px 12px;color:#fff;height:100%}
+  .video-pane.minimized .pip-bar{display:flex}
+  .pip-bar button,.toolbar button{border:0;border-radius:10px;min-height:40px;padding:0 12px;font:inherit;font-weight:650;cursor:pointer;background:#fff;color:var(--tint)}
+  .toolbar{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+  .btn{border:0;border-radius:12px;min-height:44px;padding:0 14px;font:inherit;font-weight:700;cursor:pointer;background:var(--tint);color:#fff}
+  .btn.ghost{background:#fff;color:var(--tint);border:1px solid var(--line)}
+  .side{background:#fff;border:1px solid var(--line);border-radius:16px;padding:16px}
+  .tabs{display:flex;gap:6px;margin-bottom:12px}
+  .tabs button{flex:1;border:0;border-radius:10px;min-height:40px;background:rgba(15,23,42,.05);font:inherit;font-weight:650;color:var(--muted);cursor:pointer}
+  .tabs button[aria-selected="true"]{background:var(--tint);color:#fff}
+  .panel{display:none;font-size:14px;line-height:1.5;color:var(--muted)}
+  .panel.show{display:block}
+  #jitsiRoot{width:100%;height:min(52vh,420px)}
+  @media(min-width:900px){#jitsiRoot{height:100%;min-height:420px}}
+  .meet-float{position:fixed;left:12px;bottom:12px;z-index:40;display:flex;gap:8px;background:#fff;border:1px solid var(--line);border-radius:14px;padding:8px;box-shadow:0 10px 28px rgba(15,23,42,.12)}
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="brand">
+      <a href="/"><img src="/assets/lavkare-logo.png" alt="LavKare"></a>
+      <strong>Consultation</strong>
+    </div>
+    <div id="app"><div class="card"><p class="sub">Checking your consultation link…</p></div></div>
+  </div>
+  <script src="/assets/api-client.js"></script>
+  <script src="/assets/consultation-room.js"></script>
+  <script>
+    (function () {
+      const parts = location.pathname.replace(/\/+$/, '').split('/');
+      const token = parts[parts.length - 1] === 'join' || parts[parts.length - 1] === 'index.html'
+        ? (new URLSearchParams(location.search).get('t') || '')
+        : parts[parts.length - 1];
+      const app = document.getElementById('app');
+      let minimized = false;
+      let data = null;
+      let tab = 'info';
+
+      function esc(s) {
+        return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+      }
+
+      function renderGate(msg, kind) {
+        app.innerHTML = `<div class="card">
+          <h1>Consultation</h1>
+          <div class="state ${kind || ''}">${esc(msg)}</div>
+          <p class="sub" style="margin-top:12px">This is a temporary LavKare join link. It only works for the confirmed appointment window.</p>
+          <a class="btn ghost" href="/patient/" style="display:inline-flex;align-items:center;text-decoration:none;margin-top:12px">Open patient portal</a>
+        </div>`;
+      }
+
+      function renderActive() {
+        const a = data.appointment || {};
+        app.innerHTML = `
+          <div class="workspace" id="ws">
+            <div class="video-pane" id="videoPane">
+              <div id="jitsiRoot"></div>
+              <div class="pip-bar">
+                <strong style="flex:1">Consultation live</strong>
+                <button type="button" data-act="mute">Mute</button>
+                <button type="button" data-act="cam">Camera</button>
+                <button type="button" data-act="expand">Expand</button>
+              </div>
+            </div>
+            <div class="side">
+              <h1 style="font-size:18px;margin:0 0 4px">${esc(a.doctorName || 'Doctor')}</h1>
+              <p class="sub">${esc(a.doctorSpecialization || '')} · ${esc(a.date || '')} ${esc(a.time || '')} · Ref ${esc(a.bookingRef || '')}</p>
+              <div class="tabs" role="tablist">
+                <button type="button" data-tab="info" aria-selected="${tab==='info'}">Info</button>
+                <button type="button" data-tab="reports" aria-selected="${tab==='reports'}">Reports</button>
+                <button type="button" data-tab="notes" aria-selected="${tab==='notes'}">Notes</button>
+              </div>
+              <div class="panel ${tab==='info'?'show':''}" id="p-info">
+                Patient: <strong>${esc(a.patientName || '')}</strong><br>
+                Mode: ${esc(a.mode || 'Online')}<br>
+                Status: ${esc(a.status || '')}
+              </div>
+              <div class="panel ${tab==='reports'?'show':''}" id="p-reports">Share reports from your patient portal before the visit. The doctor reviews them in the workspace.</div>
+              <div class="panel ${tab==='notes'?'show':''}" id="p-notes">Prescription and clinical notes appear in your patient portal after the doctor completes the visit.</div>
+              <div class="toolbar">
+                <button type="button" class="btn" data-act="minimize">Minimize Video</button>
+                ${data.googleMeetUrl ? `<button type="button" class="btn ghost" data-act="open-meet">Open Meet</button>` : ''}
+              </div>
+            </div>
+          </div>
+          ${data.googleMeetUrl ? `<div class="meet-float" id="meetFloat">
+            <button type="button" class="btn" data-act="open-meet">Open Meet</button>
+            <button type="button" class="btn ghost" data-act="back-ws">Back to Workspace</button>
+          </div>` : ''}`;
+
+        LavKareConsultRoom.mount(document.getElementById('jitsiRoot'), {
+          roomName: data.jitsiRoom,
+          displayName: a.patientName || 'Patient',
+          subject: 'LavKare · ' + (a.bookingRef || ''),
+        }).catch((e) => {
+          document.getElementById('jitsiRoot').innerHTML = `<p style="color:#fff;padding:16px">${esc(e.message || 'Video unavailable')}</p>`;
+        });
+      }
+
+      app.addEventListener('click', (e) => {
+        const t = e.target.closest('[data-tab]');
+        if (t) {
+          tab = t.getAttribute('data-tab');
+          document.querySelectorAll('.tabs button').forEach((b) => b.setAttribute('aria-selected', b === t ? 'true' : 'false'));
+          document.querySelectorAll('.panel').forEach((p) => p.classList.remove('show'));
+          document.getElementById('p-' + tab)?.classList.add('show');
+          return;
+        }
+        const act = e.target.closest('[data-act]')?.getAttribute('data-act');
+        if (!act) return;
+        const pane = document.getElementById('videoPane');
+        if (act === 'minimize') {
+          minimized = true;
+          pane?.classList.add('minimized');
+        } else if (act === 'expand') {
+          minimized = false;
+          pane?.classList.remove('minimized');
+        } else if (act === 'mute') {
+          LavKareConsultRoom.toggleAudio();
+        } else if (act === 'cam') {
+          LavKareConsultRoom.toggleVideo();
+        } else if (act === 'open-meet' && data.googleMeetUrl) {
+          window.open(data.googleMeetUrl, 'lavkare-meet', 'popup=yes,width=960,height=640');
+        } else if (act === 'back-ws') {
+          document.getElementById('meetFloat')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+          pane?.classList.remove('minimized');
+        }
+      });
+
+      if (!token) {
+        renderGate('Invalid consultation link', 'bad');
+        return;
+      }
+
+      LavKareAPI.joinAppointment(token).then((res) => {
+        data = res;
+        if (res.state === 'active' && res.jitsiRoom) renderActive();
+        else if (res.state === 'too_early' || res.state === 'not_ready' || res.state === 'pending_payment') {
+          renderGate(res.message || 'Consultation not started yet', 'warn');
+        } else {
+          renderGate(res.message || 'Consultation ended', 'bad');
+        }
+      }).catch((err) => {
+        renderGate(err.message || 'Consultation link unavailable', 'bad');
+      });
+    })();
+  </script>
+</body>
+</html>

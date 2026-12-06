@@ -25,18 +25,13 @@
   function footerHTML(className) {
     const cls = className || 'lk-legal-foot';
     return `<footer class="${cls}">
-      <div><strong>${esc(ENTITY.brand)}</strong> — ${esc(ENTITY.proprietorship)}</div>
-      <div>Support Email: <span>jatinpratapsingh123<span>@</span>gmail.com</span></div>
-      <div>Support Phone: <span>${esc(ENTITY.phone)}</span> · <span>${esc(ENTITY.phoneRaw)}</span></div>
-      <div>Udyam <strong>${esc(ENTITY.udyam)}</strong></div>
-      <div>${esc(ENTITY.address)}</div>
-      <div>Grievance Officer: ${esc(ENTITY.officer)} · ${esc(ENTITY.sla)}</div>
-      <div style="margin-top:8px">
-        <a href="/contact">Contact Us</a> ·
-        <a href="/terms">Terms &amp; Conditions</a> ·
-        <a href="/privacy">Privacy Policy</a> ·
-        <a href="/refund">Refund &amp; Cancellation Policy</a> ·
-        <a href="/disclaimer">Disclaimer</a>
+      <div><strong>${esc(ENTITY.brand)}</strong> · Udyam ${esc(ENTITY.udyam)}</div>
+      <div class="lk-foot-links" style="margin-top:8px;display:flex;flex-wrap:wrap;gap:8px 14px">
+        <a href="/terms">Terms</a>
+        <a href="/privacy">Privacy</a>
+        <a href="/refund-policy">Refund Policy</a>
+        <a href="/telemedicine-disclaimer">Telemedicine Disclaimer</a>
+        <a href="/contact">Contact</a>
       </div>
     </footer>`;
   }
