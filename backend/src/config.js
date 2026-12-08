@@ -20,6 +20,12 @@ const CASHFREE_ENV = (process.env.CASHFREE_ENV || 'PRODUCTION').toUpperCase();
 const CASHFREE_API_VERSION = process.env.CASHFREE_API_VERSION || '2023-08-01';
 const PLATFORM_FEE_PERCENT = Number(process.env.PLATFORM_FEE_PERCENT || 15);
 const GOOGLE_MAPS_API_KEY = process.env.GOOGLE_MAPS_API_KEY || '';
+/** Places API (New) — server-only; never send to frontend. Falls back to Maps key if Places key unset. */
+const GOOGLE_PLACES_API_KEY = process.env.GOOGLE_PLACES_API_KEY || process.env.GOOGLE_MAPS_API_KEY || '';
+const PLACES_MAX_SEARCH_PER_MONTH = Number(process.env.PLACES_MAX_SEARCH_PER_MONTH || 4500);
+const PLACES_MAX_DETAILS_PER_MONTH = Number(process.env.PLACES_MAX_DETAILS_PER_MONTH || 900);
+const PLACES_MAX_PHOTOS_PER_MONTH = Number(process.env.PLACES_MAX_PHOTOS_PER_MONTH || 900);
+const OPENAI_API_KEY = process.env.OPENAI_API_KEY || '';
 const NMC_VERIFY_API_URL = process.env.NMC_VERIFY_API_URL || '';
 const NMC_VERIFY_API_KEY = process.env.NMC_VERIFY_API_KEY || '';
 const ABDM_ENV = (process.env.ABDM_ENV || 'sandbox').trim().toLowerCase() || 'sandbox';
@@ -94,6 +100,11 @@ module.exports = {
   CASHFREE_API_VERSION,
   PLATFORM_FEE_PERCENT,
   GOOGLE_MAPS_API_KEY,
+  GOOGLE_PLACES_API_KEY,
+  PLACES_MAX_SEARCH_PER_MONTH,
+  PLACES_MAX_DETAILS_PER_MONTH,
+  PLACES_MAX_PHOTOS_PER_MONTH,
+  OPENAI_API_KEY,
   NMC_VERIFY_API_URL,
   NMC_VERIFY_API_KEY,
   ABDM_ENV,

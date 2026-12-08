@@ -20,6 +20,7 @@ const mem = {
   clinic_state: null,
   audit_events: [],
   doctor_medicines: [],
+  google_places_usage: {}, // month_key → counts
 };
 
 let pool = null;
@@ -309,9 +310,13 @@ async function migrate() {
     ['default_meet_url', "TEXT DEFAULT ''"],
     ['clinic_name', "TEXT DEFAULT ''"],
     ['clinic_address', "TEXT DEFAULT ''"],
+    ['clinic_timings', "TEXT DEFAULT ''"],
     ['clinic_maps_url', "TEXT DEFAULT ''"],
     ['clinic_lat', 'DOUBLE PRECISION'],
     ['clinic_lng', 'DOUBLE PRECISION'],
+    ['google_place_id', "TEXT DEFAULT ''"],
+    ['google_maps_uri', "TEXT DEFAULT ''"],
+    ['google_profile_linked', 'BOOLEAN NOT NULL DEFAULT FALSE'],
     ['medical_stream', "TEXT DEFAULT ''"],
     ['hpr_id', "TEXT DEFAULT ''"],
     ['verification_meta', "JSONB DEFAULT '{}'::jsonb"],
@@ -416,6 +421,16 @@ async function migrate() {
     await query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS ${col} ${typ}`);
   }
   await query(`CREATE UNIQUE INDEX IF NOT EXISTS users_welcome_kit_token_uq ON users (welcome_kit_share_token) WHERE welcome_kit_share_token IS NOT NULL AND welcome_kit_share_token <> ''`);
+  // Google Places monthly free-tier circuit breaker counters
+  await query(`
+    CREATE TABLE IF NOT EXISTS google_places_usage (
+      month_key TEXT PRIMARY KEY,
+      text_search_count INT NOT NULL DEFAULT 0,
+      place_details_count INT NOT NULL DEFAULT 0,
+      photo_media_count INT NOT NULL DEFAULT 0,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
   // Per-appointment financial snapshot (immutable after Cashfree settle)
   const feeApptCols = [
     ['gross_amount', 'NUMERIC(12,2)'],
@@ -524,9 +539,13 @@ function publicUser(u, opts = {}) {
     defaultMeetUrl: u.default_meet_url || '',
     clinicName: u.clinic_name || '',
     clinicAddress: u.clinic_address || '',
+    clinicTimings: u.clinic_timings || '',
     clinicMapsUrl: u.clinic_maps_url || '',
     clinicLat: u.clinic_lat != null ? Number(u.clinic_lat) : null,
     clinicLng: u.clinic_lng != null ? Number(u.clinic_lng) : null,
+    googlePlaceId: u.google_place_id || '',
+    googleMapsUri: u.google_maps_uri || '',
+    googleProfileLinked: !!u.google_profile_linked,
     medicalStream: u.medical_stream || '',
     hprId: u.hpr_id || '',
     certificateUrls: Array.isArray(u.certificate_urls) ? u.certificate_urls : (u.certificate_urls || []),
@@ -606,9 +625,13 @@ function publicDoctorCard(u, opts = {}) {
     phoneVerified: base.phoneVerified,
     clinicName: base.clinicName,
     clinicAddress: base.clinicAddress,
+    clinicTimings: base.clinicTimings,
     clinicMapsUrl: base.clinicMapsUrl,
     clinicLat: base.clinicLat,
     clinicLng: base.clinicLng,
+    googlePlaceId: base.googlePlaceId,
+    googleMapsUri: base.googleMapsUri,
+    googleProfileLinked: base.googleProfileLinked,
     medicalStream: base.medicalStream,
     hprId: base.hprId,
     certificateUrls: base.certificateUrls,
@@ -1113,6 +1136,13 @@ async function createUser(input) {
     ifsc_code: '',
     pan_number: '',
     default_meet_url: '',
+    clinic_name: input.clinicName || '',
+    clinic_address: input.clinicAddress || '',
+    clinic_timings: input.clinicTimings || '',
+    clinic_maps_url: input.clinicMapsUrl || input.googleMapsUri || '',
+    google_place_id: input.googlePlaceId || '',
+    google_maps_uri: input.googleMapsUri || '',
+    google_profile_linked: !!(input.googleProfileLinked || input.googlePlaceId),
     created_at: new Date().toISOString(),
   };
   if (usingMemory) {
@@ -1124,8 +1154,10 @@ async function createUser(input) {
       id, email, password_hash, name, role, username, phone, qualification, specialization,
       registration_number, registration_council, registration_year, verification_status,
       verified_at, is_self_coordinator, upi_id, online_fee, in_clinic_fee, default_meet_url,
-      certificate_urls, medical_stream, hpr_id, verification_meta, phone_verified
-    ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20::jsonb,$21,$22,$23::jsonb,$24)`,
+      certificate_urls, medical_stream, hpr_id, verification_meta, phone_verified,
+      clinic_name, clinic_address, clinic_timings, clinic_maps_url,
+      google_place_id, google_maps_uri, google_profile_linked
+    ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20::jsonb,$21,$22,$23::jsonb,$24,$25,$26,$27,$28,$29,$30,$31)`,
     [
       row.id, row.email, row.password_hash, row.name, row.role, row.username, row.phone || null,
       row.qualification || null, row.specialization || null, row.registration_number || null,
@@ -1136,6 +1168,13 @@ async function createUser(input) {
       row.hpr_id || '',
       JSON.stringify(row.verification_meta || {}),
       phone_verified,
+      row.clinic_name || '',
+      row.clinic_address || '',
+      row.clinic_timings || '',
+      row.clinic_maps_url || '',
+      row.google_place_id || '',
+      row.google_maps_uri || '',
+      !!row.google_profile_linked,
     ]
   );
   return findUserById(row.id);
@@ -1360,9 +1399,15 @@ async function updateUser(id, patch, actor) {
     abha_link_meta: patch.abhaLinkMeta != null ? patch.abhaLinkMeta : (user.abha_link_meta || {}),
     clinic_name: patch.clinicName != null ? patch.clinicName : user.clinic_name,
     clinic_address: patch.clinicAddress != null ? patch.clinicAddress : user.clinic_address,
+    clinic_timings: patch.clinicTimings != null ? patch.clinicTimings : (user.clinic_timings || ''),
     clinic_maps_url: patch.clinicMapsUrl != null ? patch.clinicMapsUrl : user.clinic_maps_url,
     clinic_lat: patch.clinicLat != null ? (patch.clinicLat === '' ? null : Number(patch.clinicLat)) : user.clinic_lat,
     clinic_lng: patch.clinicLng != null ? (patch.clinicLng === '' ? null : Number(patch.clinicLng)) : user.clinic_lng,
+    google_place_id: patch.googlePlaceId != null ? String(patch.googlePlaceId).trim() : (user.google_place_id || ''),
+    google_maps_uri: patch.googleMapsUri != null ? String(patch.googleMapsUri).trim() : (user.google_maps_uri || ''),
+    google_profile_linked: patch.googleProfileLinked != null
+      ? !!patch.googleProfileLinked
+      : !!user.google_profile_linked,
     verification_status: patch.verificationStatus != null ? patch.verificationStatus : user.verification_status,
     verified_at: patch.verifiedAt != null ? patch.verifiedAt : user.verified_at,
     verified_by: patch.verifiedBy != null ? patch.verifiedBy : user.verified_by,
@@ -1404,7 +1449,8 @@ async function updateUser(id, patch, actor) {
       abha_verified=$33, abha_link_meta=$34::jsonb, letterhead=$35::jsonb,
       payout_method=$36, account_holder_name=$37, bank_account_number=$38, ifsc_code=$39, pan_number=$40,
       doctor_rejection_reason=$41, welcome_kit_status=$42, welcome_kit_notes=$43,
-      welcome_kit_share_token=$44, welcome_kit_delivered_at=$45
+      welcome_kit_share_token=$44, welcome_kit_delivered_at=$45,
+      clinic_timings=$46, google_place_id=$47, google_maps_uri=$48, google_profile_linked=$49
      WHERE id=$1`,
     [
       id, next.name, next.username || null, next.phone || null, next.qualification || null,
@@ -1436,6 +1482,10 @@ async function updateUser(id, patch, actor) {
       next.welcome_kit_notes || '',
       next.welcome_kit_share_token || null,
       next.welcome_kit_delivered_at || null,
+      next.clinic_timings || '',
+      next.google_place_id || '',
+      next.google_maps_uri || '',
+      !!next.google_profile_linked,
     ]
   );
   await audit(actor, 'user.update', { id });
@@ -3300,6 +3350,108 @@ async function verifyAndConsumePhoneOtp(phoneE164, otpCode) {
   return { phone_e164: phoneE164, verified_at: verifiedAt, otpId: latest.id };
 }
 
+/**
+ * Atomically reserve one Places API call against the monthly free-tier cap.
+ * @param {'text_search'|'place_details'|'photo_media'} kind
+ * @returns {Promise<boolean>} true if call is allowed and counter incremented
+ */
+async function consumePlacesQuota(kind) {
+  const {
+    PLACES_MAX_SEARCH_PER_MONTH,
+    PLACES_MAX_DETAILS_PER_MONTH,
+    PLACES_MAX_PHOTOS_PER_MONTH,
+  } = require('./config');
+  const caps = {
+    text_search: PLACES_MAX_SEARCH_PER_MONTH,
+    place_details: PLACES_MAX_DETAILS_PER_MONTH,
+    photo_media: PLACES_MAX_PHOTOS_PER_MONTH,
+  };
+  const colMap = {
+    text_search: 'text_search_count',
+    place_details: 'place_details_count',
+    photo_media: 'photo_media_count',
+  };
+  const col = colMap[kind];
+  const cap = Number(caps[kind] || 0);
+  if (!col || !(cap > 0)) return false;
+  const month = (() => {
+    const d = new Date();
+    return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+  })();
+
+  if (usingMemory) {
+    const row = mem.google_places_usage[month] || {
+      month_key: month,
+      text_search_count: 0,
+      place_details_count: 0,
+      photo_media_count: 0,
+    };
+    if (Number(row[col] || 0) >= cap) {
+      mem.google_places_usage[month] = row;
+      return false;
+    }
+    row[col] = Number(row[col] || 0) + 1;
+    mem.google_places_usage[month] = row;
+    return true;
+  }
+
+  await query(
+    `INSERT INTO google_places_usage (month_key, text_search_count, place_details_count, photo_media_count)
+     VALUES ($1, 0, 0, 0)
+     ON CONFLICT (month_key) DO NOTHING`,
+    [month]
+  );
+  const res = await query(
+    `UPDATE google_places_usage
+     SET ${col} = ${col} + 1, updated_at = NOW()
+     WHERE month_key = $1 AND ${col} < $2
+     RETURNING ${col}`,
+    [month, cap]
+  );
+  return !!(res.rows && res.rows[0]);
+}
+
+async function getPlacesUsageSnapshot() {
+  const month = (() => {
+    const d = new Date();
+    return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+  })();
+  const {
+    PLACES_MAX_SEARCH_PER_MONTH,
+    PLACES_MAX_DETAILS_PER_MONTH,
+    PLACES_MAX_PHOTOS_PER_MONTH,
+  } = require('./config');
+  const empty = {
+    monthKey: month,
+    textSearchCount: 0,
+    placeDetailsCount: 0,
+    photoMediaCount: 0,
+    caps: {
+      search: PLACES_MAX_SEARCH_PER_MONTH,
+      details: PLACES_MAX_DETAILS_PER_MONTH,
+      photos: PLACES_MAX_PHOTOS_PER_MONTH,
+    },
+  };
+  if (usingMemory) {
+    const row = mem.google_places_usage[month] || {};
+    return {
+      ...empty,
+      textSearchCount: Number(row.text_search_count || 0),
+      placeDetailsCount: Number(row.place_details_count || 0),
+      photoMediaCount: Number(row.photo_media_count || 0),
+    };
+  }
+  const res = await query('SELECT * FROM google_places_usage WHERE month_key=$1 LIMIT 1', [month]);
+  const row = res.rows[0];
+  if (!row) return empty;
+  return {
+    ...empty,
+    textSearchCount: Number(row.text_search_count || 0),
+    placeDetailsCount: Number(row.place_details_count || 0),
+    photoMediaCount: Number(row.photo_media_count || 0),
+  };
+}
+
 module.exports = {
   initDb,
   useMemory,
@@ -3327,6 +3479,8 @@ module.exports = {
   publicDoctorCard,
   listDoctors,
   updateUser,
+  consumePlacesQuota,
+  getPlacesUsageSnapshot,
   createConsent,
   hasConsent,
   listUserConsents,

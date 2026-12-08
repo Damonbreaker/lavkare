@@ -2,7 +2,17 @@
 
 const express = require('express');
 const cors = require('cors');
-const { PORT, isAllowedOrigin, NODE_ENV, assertSecureJwt, CASHFREE_ENV, GOOGLE_MAPS_API_KEY } = require('./config');
+const {
+  PORT,
+  isAllowedOrigin,
+  NODE_ENV,
+  assertSecureJwt,
+  CASHFREE_ENV,
+  GOOGLE_MAPS_API_KEY,
+  GOOGLE_PLACES_API_KEY,
+  GEMINI_API_KEY,
+  OPENAI_API_KEY,
+} = require('./config');
 const db = require('./db');
 const authRoutes = require('./routes/auth');
 const clinicRoutes = require('./routes/clinic');
@@ -53,6 +63,8 @@ async function main() {
     store: db.useMemory() ? 'memory' : 'postgres',
     cashfree: cashfree.cashfreeConfigured() ? CASHFREE_ENV : 'unconfigured',
     mapsConfigured: !!GOOGLE_MAPS_API_KEY,
+    placesConfigured: !!GOOGLE_PLACES_API_KEY,
+    letterheadAiConfigured: !!(GEMINI_API_KEY || OPENAI_API_KEY),
     ts: Date.now(),
   });
   app.get(['/healthz', '/api/health', '/readyz'], (_req, res) => {
@@ -64,8 +76,11 @@ async function main() {
     const { publicAbdmStatus } = require('./abdmClient');
     const abdm = publicAbdmStatus();
     res.json({
+      // Maps browser key (if any) — NEVER expose GOOGLE_PLACES_API_KEY here
       googleMapsApiKey: GOOGLE_MAPS_API_KEY || '',
       mapsConfigured: !!GOOGLE_MAPS_API_KEY,
+      placesAutoFillAvailable: !!GOOGLE_PLACES_API_KEY,
+      letterheadAiAvailable: !!(GEMINI_API_KEY || OPENAI_API_KEY),
       frontendOrigin: FRONTEND_ORIGIN,
       whatsappOtpEnabled: !!(WHATSAPP_CLOUD_ENABLED && isWhatsAppCloudReady()),
       abdmConfigured: !!abdm.configured,

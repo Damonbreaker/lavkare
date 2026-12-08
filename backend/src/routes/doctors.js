@@ -4,10 +4,227 @@ const express = require('express');
 const QRCode = require('qrcode');
 const db = require('../db');
 const { authRequired, requireRoles } = require('../middleware/auth');
+const { createRateLimiter } = require('../middleware/rateLimit');
 const { runDoctorVerification } = require('../doctorVerify');
-const { SUPPORT_WHATSAPP, SUPPORT_EMAIL, FRONTEND_ORIGIN } = require('../config');
+const {
+  SUPPORT_WHATSAPP,
+  SUPPORT_EMAIL,
+  FRONTEND_ORIGIN,
+  GEMINI_API_KEY,
+  OPENAI_API_KEY,
+} = require('../config');
+const places = require('../googlePlaces');
 
 const router = express.Router();
+
+const placesRateLimit = createRateLimiter({
+  windowMs: 60 * 60 * 1000,
+  max: 15,
+  keyFn: (req) => {
+    const uid = req.user && req.user.id ? `u:${req.user.id}` : '';
+    const ip = req.ip || req.headers['x-forwarded-for'] || req.socket?.remoteAddress || 'ip';
+    return `places:${uid || ip}`;
+  },
+});
+
+const extractRateLimit = createRateLimiter({
+  windowMs: 60 * 60 * 1000,
+  max: 10,
+  keyFn: (req) => `extract:${(req.user && req.user.id) || req.ip || 'anon'}`,
+});
+
+/** Soft-auth: attach user if Bearer present, else continue anonymously (registration). */
+function optionalAuth(req, _res, next) {
+  const header = req.headers.authorization || '';
+  if (!header.startsWith('Bearer ')) return next();
+  try {
+    const jwt = require('jsonwebtoken');
+    const { JWT_SECRET } = require('../config');
+    req.user = jwt.verify(header.slice(7), JWT_SECRET);
+  } catch (_) {
+    /* ignore */
+  }
+  return next();
+}
+
+function parseDataUrl(dataUrl) {
+  const m = String(dataUrl || '').match(/^data:([^;]+);base64,(.+)$/);
+  if (!m) return null;
+  return { mime: m[1], base64: m[2] };
+}
+
+async function extractLetterheadWithVision(imageDataUrl) {
+  const parsed = parseDataUrl(imageDataUrl);
+  if (!parsed) {
+    const err = new Error('imageDataUrl must be a data:image/...;base64,... URL');
+    err.status = 400;
+    throw err;
+  }
+  const prompt = `You extract Indian doctor prescription pad / letterhead fields from an image.
+Return ONLY JSON with keys:
+{"clinic_name":"","clinic_address":"","qualification":"","registration_number":"","phone":"","doctor_name":""}
+Use empty string when unknown. Do not invent registration numbers.`;
+
+  if (GEMINI_API_KEY) {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(GEMINI_API_KEY)}`;
+    const resp = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [{
+          parts: [
+            { text: prompt },
+            { inlineData: { mimeType: parsed.mime, data: parsed.base64 } },
+          ],
+        }],
+        generationConfig: { temperature: 0.1, maxOutputTokens: 512 },
+      }),
+    });
+    if (!resp.ok) throw new Error(`Gemini vision ${resp.status}`);
+    const data = await resp.json();
+    const text = data?.candidates?.[0]?.content?.parts?.map((p) => p.text).join('') || '';
+    const jsonMatch = text.match(/\{[\s\S]*\}/);
+    if (!jsonMatch) throw new Error('Bad model JSON');
+    return { fields: JSON.parse(jsonMatch[0]), source: 'gemini' };
+  }
+
+  if (OPENAI_API_KEY) {
+    const resp = await fetch('https://api.openai.com/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${OPENAI_API_KEY}`,
+      },
+      body: JSON.stringify({
+        model: 'gpt-4o-mini',
+        messages: [
+          {
+            role: 'user',
+            content: [
+              { type: 'text', text: prompt },
+              { type: 'image_url', image_url: { url: imageDataUrl } },
+            ],
+          },
+        ],
+        temperature: 0.1,
+        max_tokens: 512,
+      }),
+    });
+    if (!resp.ok) throw new Error(`OpenAI vision ${resp.status}`);
+    const data = await resp.json();
+    const text = data?.choices?.[0]?.message?.content || '';
+    const jsonMatch = text.match(/\{[\s\S]*\}/);
+    if (!jsonMatch) throw new Error('Bad model JSON');
+    return { fields: JSON.parse(jsonMatch[0]), source: 'openai' };
+  }
+
+  return { available: false, fields: null, source: 'none' };
+}
+
+/** Availability probe — never exposes the API key */
+router.get('/google-places/status', optionalAuth, async (_req, res) => {
+  try {
+    const usage = await db.getPlacesUsageSnapshot();
+    const configured = places.placesConfigured();
+    const searchLeft = Math.max(0, (usage.caps.search || 0) - (usage.textSearchCount || 0));
+    const detailsLeft = Math.max(0, (usage.caps.details || 0) - (usage.placeDetailsCount || 0));
+    res.json({
+      available: configured && searchLeft > 0 && detailsLeft > 0,
+      configured,
+      limitReached: configured && (searchLeft <= 0 || detailsLeft <= 0),
+      monthKey: usage.monthKey,
+    });
+  } catch (err) {
+    console.error(err);
+    res.json({ available: false, configured: false, limitReached: false });
+  }
+});
+
+/**
+ * Places Text Search (Pro-tier field mask) — rate limited 15/hr.
+ * Open during doctor registration (optional auth) and profile setup.
+ */
+router.get('/google-search', optionalAuth, placesRateLimit, async (req, res) => {
+  try {
+    if (!places.placesConfigured()) {
+      return res.json({ available: false, limitReached: false, results: [] });
+    }
+    const q = String(req.query.q || '').trim();
+    if (q.length < 3) return res.status(400).json({ error: 'Search query too short' });
+    const out = await places.textSearch(q, { consumeQuota: db.consumePlacesQuota });
+    res.json(out);
+  } catch (err) {
+    console.error('[places search]', err.message || err);
+    res.status(err.status && err.status < 500 ? err.status : 502).json({
+      error: 'Google clinic search failed',
+      available: places.placesConfigured(),
+      limitReached: false,
+      results: [],
+    });
+  }
+});
+
+/** Place Details + safe photo URIs (no API key leakage) */
+router.get('/google-place/:placeId', optionalAuth, placesRateLimit, async (req, res) => {
+  try {
+    if (!places.placesConfigured()) {
+      return res.json({ available: false, limitReached: false, place: null });
+    }
+    const out = await places.placeDetails(req.params.placeId, {
+      consumeQuota: db.consumePlacesQuota,
+      maxPhotos: 3,
+      useCache: true,
+    });
+    res.json(out);
+  } catch (err) {
+    console.error('[places details]', err.message || err);
+    res.status(err.status && err.status < 500 ? err.status : 502).json({
+      error: 'Google place details failed',
+      available: places.placesConfigured(),
+      limitReached: false,
+      place: null,
+    });
+  }
+});
+
+/**
+ * AI Prescription Pad / Letterhead extractor (Vision).
+ * Falls back to { available: false } when no GEMINI/OPENAI key.
+ */
+router.post('/extract-letterhead', authRequired, requireRoles('doctor'), extractRateLimit, async (req, res) => {
+  try {
+    if (!GEMINI_API_KEY && !OPENAI_API_KEY) {
+      return res.json({
+        available: false,
+        fields: null,
+        message: 'Vision extraction not configured — use manual letterhead upload',
+      });
+    }
+    const imageDataUrl = req.body.imageDataUrl || req.body.image || '';
+    const out = await extractLetterheadWithVision(imageDataUrl);
+    if (out.available === false) {
+      return res.json(out);
+    }
+    const f = out.fields || {};
+    res.json({
+      available: true,
+      source: out.source,
+      fields: {
+        clinicName: f.clinic_name || f.clinicName || '',
+        clinicAddress: f.clinic_address || f.clinicAddress || '',
+        qualification: f.qualification || '',
+        registrationNumber: f.registration_number || f.registrationNumber || '',
+        phone: f.phone || '',
+        doctorName: f.doctor_name || f.doctorName || '',
+      },
+      /** Caller may also set the uploaded image as custom letterhead banner */
+      useAsLetterheadBanner: true,
+    });
+  } catch (err) {
+    console.error('[extract-letterhead]', err.message || err);
+    res.status(err.status || 500).json({ error: err.message || 'Letterhead extraction failed' });
+  }
+});
 
 /** Public-ish list of verified doctors for patient booking (auth required). */
 router.get('/', authRequired, async (req, res) => {
@@ -56,7 +273,27 @@ router.get('/public/by-username/:username', async (req, res) => {
     if (!user || user.role !== 'doctor' || user.verification_status !== 'approved') {
       return res.status(404).json({ error: 'Doctor not found' });
     }
-    res.json({ doctor: db.publicDoctorCard(user) });
+    const doctor = db.publicDoctorCard(user);
+    let google = null;
+    if (doctor.googleProfileLinked && doctor.googlePlaceId && places.placesConfigured()) {
+      try {
+        const out = await places.getCachedPlaceForPublic(doctor.googlePlaceId, db.consumePlacesQuota);
+        if (out.place) {
+          google = {
+            rating: out.place.rating,
+            userRatingCount: out.place.userRatingCount,
+            reviews: out.place.reviews || [],
+            photos: out.place.photos || [],
+            googleMapsUri: out.place.googleMapsUri || doctor.googleMapsUri || '',
+            attribution: 'Powered by Google',
+            cached: !!out.cached,
+          };
+        }
+      } catch (err) {
+        console.warn('[places public cache]', err.message || err);
+      }
+    }
+    res.json({ doctor, google });
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Failed to load doctor profile' });

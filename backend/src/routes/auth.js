@@ -249,6 +249,13 @@ router.post('/register', authLimiter, async (req, res) => {
       medicalStream: body.medicalStream,
       hprId: body.hprId,
       certificateUrls,
+      clinicName: body.clinicName,
+      clinicAddress: body.clinicAddress,
+      clinicTimings: body.clinicTimings,
+      clinicMapsUrl: body.clinicMapsUrl || body.googleMapsUri,
+      googlePlaceId: body.googlePlaceId,
+      googleMapsUri: body.googleMapsUri,
+      googleProfileLinked: body.googleProfileLinked,
     });
     if (role === 'doctor') {
       try {

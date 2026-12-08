@@ -275,6 +275,10 @@
         mobile: '',
         clinicName: '',
         clinicAddress: '',
+        clinicTimings: '',
+        googlePlaceId: '',
+        googleMapsUri: '',
+        googleProfileLinked: false,
         doctorId: '',
         doctorStatus: 'available',
         onlineFee: 500,
@@ -462,6 +466,10 @@
       S.profile.defaultMeetUrl = u.defaultMeetUrl || S.profile.defaultMeetUrl;
       S.profile.clinicName = u.clinicName || S.profile.clinicName;
       S.profile.clinicAddress = u.clinicAddress || S.profile.clinicAddress;
+      S.profile.clinicTimings = u.clinicTimings || S.profile.clinicTimings || '';
+      S.profile.googlePlaceId = u.googlePlaceId || S.profile.googlePlaceId || '';
+      S.profile.googleMapsUri = u.googleMapsUri || S.profile.googleMapsUri || '';
+      S.profile.googleProfileLinked = !!u.googleProfileLinked;
       S.profile.clinicMapsUrl = u.clinicMapsUrl || S.profile.clinicMapsUrl || '';
       S.profile.clinicLat = u.clinicLat != null ? u.clinicLat : S.profile.clinicLat;
       S.profile.clinicLng = u.clinicLng != null ? u.clinicLng : S.profile.clinicLng;
@@ -545,6 +553,11 @@
         defaultMeetUrl: S.profile.defaultMeetUrl,
         clinicName: S.profile.clinicName || '',
         clinicAddress: S.profile.clinicAddress || '',
+        clinicTimings: S.profile.clinicTimings || '',
+        googlePlaceId: S.profile.googlePlaceId || '',
+        googleMapsUri: S.profile.googleMapsUri || S.profile.clinicMapsUrl || '',
+        clinicMapsUrl: S.profile.clinicMapsUrl || S.profile.googleMapsUri || '',
+        googleProfileLinked: !!S.profile.googleProfileLinked,
         clinicMapsUrl: S.profile.clinicMapsUrl || '',
         clinicLat: S.profile.clinicLat || '',
         clinicLng: S.profile.clinicLng || '',
@@ -1011,9 +1024,12 @@
           <div class="dk-field"><label>Username</label><input data-field="profile.username" value="${esc(p.username || '')}"></div>
           <div class="dk-field"><label>ABDM HPR ID (14 digits)</label><input data-field="profile.hprId" value="${esc(p.hprId || '')}" placeholder="14-digit HPR ID" inputmode="numeric" maxlength="14"></div>
           <div class="dk-field"><label>Mobile Number</label><input data-field="profile.mobile" value="${esc(p.mobile)}"></div>
+          <div class="dk-field" style="grid-column:1/-1" id="dkGoogleClinicMount"></div>
           <div class="dk-field"><label>Clinic Name</label><input data-field="profile.clinicName" value="${esc(p.clinicName)}"></div>
           <div class="dk-field" style="grid-column:1/-1"><label>Clinic Address</label><input data-field="profile.clinicAddress" value="${esc(p.clinicAddress)}" placeholder="Full street address for Google Maps"></div>
-          <div class="dk-field" style="grid-column:1/-1"><label>Google Maps link (optional)</label><input data-field="profile.clinicMapsUrl" value="${esc(p.clinicMapsUrl || '')}" placeholder="https://maps.google.com/..."></div>
+          <div class="dk-field" style="grid-column:1/-1"><label>Consultation Timings</label><textarea data-field="profile.clinicTimings" rows="3" placeholder="Mon–Sat hours from Google or enter manually">${esc(p.clinicTimings || '')}</textarea></div>
+          <div class="dk-field" style="grid-column:1/-1"><label>Google Maps link (optional)</label><input data-field="profile.clinicMapsUrl" value="${esc(p.clinicMapsUrl || p.googleMapsUri || '')}" placeholder="https://maps.google.com/..."></div>
+          ${p.googleProfileLinked ? `<div class="dk-field" style="grid-column:1/-1"><span class="dk-badge ok">Linked with Google</span> <button type="button" class="dk-btn sm secondary" data-act="unlink-google">Unlink</button></div>` : ''}
           <div class="dk-field"><label>Latitude (optional)</label><input data-field="profile.clinicLat" value="${esc(p.clinicLat || '')}"></div>
           <div class="dk-field"><label>Longitude (optional)</label><input data-field="profile.clinicLng" value="${esc(p.clinicLng || '')}"></div>
           <div class="dk-field"><label>Unique Doctor ID</label><input data-field="profile.doctorId" value="${esc(p.doctorId)}"></div>
@@ -1047,9 +1063,11 @@
         </div>
         <div class="dk-row" style="flex-wrap:wrap;margin-bottom:12px;gap:8px">
           <label class="dk-btn sm secondary">Custom letterhead image<input type="file" accept="image/png,image/jpeg,image/jpg" data-act="upload-custom-lh" hidden></label>
+          <label class="dk-btn sm secondary">Scan paper Rx pad<input type="file" accept="image/png,image/jpeg,image/jpg" data-act="upload-rx-pad" hidden></label>
           <label class="dk-btn sm secondary">Digital Signature<input type="file" accept="image/*" data-act="upload-sig" hidden></label>
           ${(lh.customImageDataUrl || lh.headerBannerDataUrl) ? `<button class="dk-btn sm secondary" data-act="clear-custom-lh">Use Default LavKare</button>` : ''}
         </div>
+        <p class="dk-fine">Upload a photo of your printed prescription pad to auto-fill blank clinic fields (when AI is configured) and use the header as custom letterhead.</p>
         <p class="dk-eyebrow" style="text-align:center">Live preview</p>
         <div class="dk-lh-preview" id="dkLhLive">
           ${(lh.customImageDataUrl || lh.headerBannerDataUrl) ? `<img src="${esc(lh.customImageDataUrl || lh.headerBannerDataUrl)}" alt="Custom letterhead" style="width:100%;max-height:120px;object-fit:cover;border-radius:8px;margin-bottom:8px">` : ''}
@@ -1536,6 +1554,83 @@
     } else if (window.LavKareConsultRoom) {
       LavKareConsultRoom.destroy();
     }
+    if (!inConsult && S.ui.tab === 'profile' && (S.ui.profileSub || 'identity') === 'identity') {
+      requestAnimationFrame(() => mountGoogleClinicCard());
+    }
+  }
+
+  async function mountGoogleClinicCard() {
+    const mount = document.getElementById('dkGoogleClinicMount');
+    if (!mount || !window.LavKareGoogleClinic) return;
+    if (S.ui._googleClinicAvailable == null) {
+      S.ui._googleClinicAvailable = await LavKareGoogleClinic.isAvailable().catch(() => false);
+    }
+    if (!S.ui._googleClinicAvailable) {
+      mount.innerHTML = '';
+      return;
+    }
+    const st = S.ui.googleClinic || { query: '', results: [], busy: false };
+    mount.innerHTML = LavKareGoogleClinic.searchCardHtml({
+      query: st.query || '',
+      results: st.results || [],
+      linked: !!S.profile.googleProfileLinked,
+      linkedName: S.profile.clinicName || '',
+      busy: !!st.busy,
+      hidden: false,
+    });
+    const searchBtn = document.getElementById('lkGoogleClinicSearch');
+    if (searchBtn) {
+      searchBtn.onclick = async () => {
+        const q = (document.getElementById('lkGoogleClinicQ') || {}).value || '';
+        S.ui.googleClinic = { ...(S.ui.googleClinic || {}), query: q, busy: true };
+        mountGoogleClinicCard();
+        try {
+          const out = await LavKareGoogleClinic.search(q);
+          if (!out.available || out.limitReached) {
+            S.ui._googleClinicAvailable = false;
+            toast('Google auto-fill unavailable this month — enter clinic details manually');
+            S.ui.googleClinic = { query: q, results: [], busy: false };
+          } else {
+            S.ui.googleClinic = { query: q, results: out.results || [], busy: false };
+          }
+        } catch (err) {
+          S.ui.googleClinic = { query: q, results: [], busy: false };
+          toast(err.message || 'Search failed');
+        }
+        mountGoogleClinicCard();
+      };
+    }
+    mount.querySelectorAll('.lk-gclinic-pick').forEach((btn) => {
+      btn.onclick = async () => {
+        const placeId = btn.getAttribute('data-place-id');
+        if (!placeId) return;
+        S.ui.googleClinic = { ...(S.ui.googleClinic || {}), busy: true };
+        mountGoogleClinicCard();
+        try {
+          const out = await LavKareGoogleClinic.details(placeId);
+          const p = out && out.place;
+          if (p) {
+            S.profile.clinicName = p.clinicName || S.profile.clinicName;
+            S.profile.clinicAddress = p.clinicAddress || S.profile.clinicAddress;
+            S.profile.clinicTimings = p.clinicTimings || S.profile.clinicTimings;
+            if (p.phone) S.profile.mobile = p.phone;
+            S.profile.googlePlaceId = p.placeId || placeId;
+            S.profile.googleMapsUri = p.googleMapsUri || '';
+            S.profile.clinicMapsUrl = p.googleMapsUri || S.profile.clinicMapsUrl || '';
+            S.profile.googleProfileLinked = true;
+            S.ui.googleClinic = { query: '', results: [], busy: false };
+            save();
+            toast('Clinic linked with Google — review fields, then Save Profile');
+            render();
+            return;
+          }
+        } catch (err) {
+          toast(err.message || 'Could not load Google place');
+        }
+        S.ui.googleClinic = { ...(S.ui.googleClinic || {}), busy: false };
+        mountGoogleClinicCard();
+      };
+    });
   }
 
   /* —— Actions —— */
@@ -1990,6 +2085,15 @@
       toast('Reverted to Default LavKare letterhead');
       return;
     }
+    if (act === 'unlink-google') {
+      S.profile.googlePlaceId = '';
+      S.profile.googleMapsUri = '';
+      S.profile.googleProfileLinked = false;
+      save();
+      render();
+      toast('Google clinic unlinked');
+      return;
+    }
     if (act === 'preview-blank-rx') {
       if (!window.LavKareRxLetterhead) return toast('Letterhead module missing');
       LavKareRxLetterhead.openPrint({
@@ -2296,6 +2400,41 @@
         save();
         render();
         toast('Custom letterhead uploaded — auto-selected for prescriptions');
+      });
+      return;
+    }
+    if (t.matches('input[data-act="upload-rx-pad"]') && t.files && t.files[0]) {
+      const file = t.files[0];
+      if (file.size > 4 * 1024 * 1024) {
+        toast('Rx pad photo must be under 4MB');
+        return;
+      }
+      readFileAsDataURL(file).then(async (url) => {
+        S.profile.letterhead.customImageDataUrl = url;
+        S.profile.letterhead.headerBannerDataUrl = url;
+        S.profile.letterhead.useCustom = true;
+        if (S.profile.letterhead.topMarginPx < 80) S.profile.letterhead.topMarginPx = 120;
+        save();
+        toast('Pad uploaded as letterhead — extracting fields…');
+        try {
+          const out = await LavKareAPI.extractLetterhead(url);
+          if (!out.available) {
+            toast('AI extract unavailable — letterhead image saved; fill fields manually');
+          } else {
+            const f = out.fields || {};
+            if (f.clinicName && !S.profile.clinicName) S.profile.clinicName = f.clinicName;
+            if (f.clinicAddress && !S.profile.clinicAddress) S.profile.clinicAddress = f.clinicAddress;
+            if (f.qualification && !S.profile.qualification) S.profile.qualification = f.qualification;
+            if (f.registrationNumber && !S.profile.regNo) S.profile.regNo = f.registrationNumber;
+            if (f.phone && !S.profile.mobile) S.profile.mobile = f.phone;
+            if (f.clinicName) S.profile.letterhead.headerTitle = S.profile.letterhead.headerTitle || f.clinicName;
+            save();
+            toast('Fields extracted from Rx pad — review and Save');
+          }
+        } catch (err) {
+          toast(err.message || 'Extract failed — letterhead image kept');
+        }
+        render();
       });
       return;
     }

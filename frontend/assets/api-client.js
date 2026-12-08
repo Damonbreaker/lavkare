@@ -126,6 +126,21 @@
     getPublicDoctorByUsername(username) {
       return this.request('/api/doctors/public/by-username/' + encodeURIComponent(username));
     },
+    googlePlacesStatus() {
+      return this.request('/api/doctors/google-places/status');
+    },
+    googleClinicSearch(q) {
+      return this.request('/api/doctors/google-search?q=' + encodeURIComponent(q || ''));
+    },
+    googleClinicPlace(placeId) {
+      return this.request('/api/doctors/google-place/' + encodeURIComponent(placeId || ''));
+    },
+    extractLetterhead(imageDataUrl) {
+      return this.request('/api/doctors/extract-letterhead', {
+        method: 'POST',
+        body: { imageDataUrl },
+      });
+    },
     getWelcomeKitByToken(token) {
       return this.request('/api/doctors/welcome-kit/' + encodeURIComponent(token));
     },

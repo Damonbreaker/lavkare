@@ -158,6 +158,16 @@
             <input id="hprId" inputmode="numeric" maxlength="14" placeholder="14-digit HPR ID">
           </div>
         </div>
+        <div id="googleClinicMount"></div>
+        <label for="clinicName">Clinic Name <span class="opt">(optional)</span></label>
+        <input id="clinicName" placeholder="Clinic or chamber name" autocomplete="organization">
+        <label for="clinicAddress">Clinic Address <span class="opt">(optional)</span></label>
+        <input id="clinicAddress" placeholder="Full clinic address">
+        <label for="clinicTimings">Consultation Timings <span class="opt">(optional)</span></label>
+        <textarea id="clinicTimings" rows="3" placeholder="e.g. Mon–Sat 10am–2pm, 5–8pm" style="width:100%;border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-bottom:12px;font:inherit;resize:vertical"></textarea>
+        <input type="hidden" id="googlePlaceId" value="">
+        <input type="hidden" id="googleMapsUri" value="">
+        <input type="hidden" id="googleProfileLinked" value="">
         <label for="certificate">Registration Certificate<span class="req" aria-hidden="true">*</span> <span class="opt">(JPG/PNG/PDF · max 5MB)</span></label>
         <input id="certificate" type="file" accept="image/jpeg,image/png,application/pdf,.jpg,.jpeg,.png,.pdf" required>
         <div class="field-err" id="certErr"></div>
@@ -180,6 +190,7 @@
   <footer class="lk-login-foot" id="loginFoot"></footer>
   <script src="/assets/legal-entity.js"></script>
   <script src="/assets/api-client.js"></script>
+  <script src="/assets/google-clinic.js"></script>
   <script src="/assets/whatsapp-otp.js"></script>
   <script>
     (function () {
@@ -281,6 +292,79 @@
       let usernameTimer = null;
       let certificateDataUrl = '';
       let whatsappOtpEnabled = false;
+      let googleClinicResults = [];
+      let googleClinicBusy = false;
+      let googleClinicAvailable = false;
+
+      function renderGoogleClinicCard() {
+        const mount = document.getElementById('googleClinicMount');
+        if (!mount || !window.LavKareGoogleClinic) return;
+        const linked = !!document.getElementById('googleProfileLinked').value;
+        const linkedName = linked ? (document.getElementById('clinicName').value || 'Clinic') : '';
+        mount.innerHTML = LavKareGoogleClinic.searchCardHtml({
+          query: (document.getElementById('lkGoogleClinicQ') && document.getElementById('lkGoogleClinicQ').value) || '',
+          results: googleClinicResults,
+          linked,
+          linkedName,
+          busy: googleClinicBusy,
+          hidden: !googleClinicAvailable,
+        });
+        const searchBtn = document.getElementById('lkGoogleClinicSearch');
+        if (searchBtn) {
+          searchBtn.addEventListener('click', async () => {
+            const q = (document.getElementById('lkGoogleClinicQ') || {}).value || '';
+            if (String(q).trim().length < 3) return;
+            googleClinicBusy = true;
+            renderGoogleClinicCard();
+            try {
+              const out = await LavKareGoogleClinic.search(q);
+              if (!out.available || out.limitReached) {
+                googleClinicAvailable = false;
+                googleClinicResults = [];
+              } else {
+                googleClinicResults = out.results || [];
+              }
+            } catch (_) {
+              googleClinicResults = [];
+            }
+            googleClinicBusy = false;
+            renderGoogleClinicCard();
+          });
+        }
+        mount.querySelectorAll('.lk-gclinic-pick').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            const placeId = btn.getAttribute('data-place-id');
+            if (!placeId) return;
+            googleClinicBusy = true;
+            renderGoogleClinicCard();
+            try {
+              const out = await LavKareGoogleClinic.details(placeId);
+              const p = out && out.place;
+              if (p) {
+                document.getElementById('clinicName').value = p.clinicName || '';
+                document.getElementById('clinicAddress').value = p.clinicAddress || '';
+                document.getElementById('clinicTimings').value = p.clinicTimings || '';
+                if (p.phone && !document.getElementById('phone').value) {
+                  document.getElementById('phone').value = p.phone;
+                }
+                document.getElementById('googlePlaceId').value = p.placeId || placeId;
+                document.getElementById('googleMapsUri').value = p.googleMapsUri || '';
+                document.getElementById('googleProfileLinked').value = '1';
+                googleClinicResults = [];
+              }
+            } catch (_) { /* keep manual */ }
+            googleClinicBusy = false;
+            renderGoogleClinicCard();
+          });
+        });
+      }
+
+      LavKareAPI.getPublicConfig().then((cfg) => {
+        googleClinicAvailable = !!(cfg && cfg.placesAutoFillAvailable);
+        renderGoogleClinicCard();
+      }).catch(() => {
+        googleClinicAvailable = false;
+      });
 
       const waOtp = window.LavKareWhatsAppOtp.createWhatsAppOtpController({
         phoneEl: document.getElementById('phone'),
@@ -535,6 +619,13 @@
                 return;
               }
               body.certificateUrls = [certificateDataUrl];
+              body.clinicName = document.getElementById('clinicName').value.trim();
+              body.clinicAddress = document.getElementById('clinicAddress').value.trim();
+              body.clinicTimings = document.getElementById('clinicTimings').value.trim();
+              body.googlePlaceId = document.getElementById('googlePlaceId').value.trim();
+              body.googleMapsUri = document.getElementById('googleMapsUri').value.trim();
+              body.clinicMapsUrl = body.googleMapsUri;
+              body.googleProfileLinked = !!document.getElementById('googleProfileLinked').value;
             }
             submitting = true;
             goBtn.disabled = true;
