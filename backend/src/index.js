@@ -71,9 +71,10 @@ async function main() {
     res.json(healthPayload());
   });
   app.get('/api/config/public', (_req, res) => {
-    const { FRONTEND_ORIGIN, WHATSAPP_CLOUD_ENABLED, ABDM_ENV } = require('./config');
+    const { FRONTEND_ORIGIN, WHATSAPP_CLOUD_ENABLED, ABDM_ENV, GOOGLE_CLIENT_ID } = require('./config');
     const { isWhatsAppCloudReady } = require('./whatsapp');
     const { publicAbdmStatus } = require('./abdmClient');
+    const { googleAuthConfigured } = require('./googleAuth');
     const abdm = publicAbdmStatus();
     res.json({
       // Maps browser key (if any) — NEVER expose GOOGLE_PLACES_API_KEY here
@@ -81,8 +82,11 @@ async function main() {
       mapsConfigured: !!GOOGLE_MAPS_API_KEY,
       placesAutoFillAvailable: !!GOOGLE_PLACES_API_KEY,
       letterheadAiAvailable: !!(GEMINI_API_KEY || OPENAI_API_KEY),
+      googleSignInAvailable: googleAuthConfigured(),
+      googleClientId: googleAuthConfigured() ? GOOGLE_CLIENT_ID : '',
       frontendOrigin: FRONTEND_ORIGIN,
       whatsappOtpEnabled: !!(WHATSAPP_CLOUD_ENABLED && isWhatsAppCloudReady()),
+      whatsappCloudEnabled: !!WHATSAPP_CLOUD_ENABLED,
       abdmConfigured: !!abdm.configured,
       abdmEnv: ABDM_ENV,
       abdmSandbox: ABDM_ENV === 'sandbox',

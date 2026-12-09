@@ -321,6 +321,8 @@ async function migrate() {
     ['hpr_id', "TEXT DEFAULT ''"],
     ['verification_meta', "JSONB DEFAULT '{}'::jsonb"],
     ['phone_verified', 'BOOLEAN NOT NULL DEFAULT FALSE'],
+    ['google_sub', 'TEXT'],
+    ['picture_url', "TEXT DEFAULT ''"],
     ['abdm_hpr_verified', 'BOOLEAN NOT NULL DEFAULT FALSE'],
     ['abdm_hpr_verified_at', 'TIMESTAMPTZ'],
     ['abha_number', "TEXT DEFAULT ''"],
@@ -332,6 +334,7 @@ async function migrate() {
     await query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS ${col} ${typ}`);
   }
   await query(`CREATE UNIQUE INDEX IF NOT EXISTS users_username_uq ON users (lower(username)) WHERE username IS NOT NULL AND username <> ''`);
+  await query(`CREATE UNIQUE INDEX IF NOT EXISTS users_google_sub_uq ON users (google_sub) WHERE google_sub IS NOT NULL AND google_sub <> ''`);
   await query(`CREATE INDEX IF NOT EXISTS phone_otps_phone_idx ON phone_otps (phone_e164, last_sent_at DESC)`);
   await query(`CREATE INDEX IF NOT EXISTS users_phone_digits_idx ON users ((regexp_replace(COALESCE(phone,''), '\\D', '', 'g')))`);
 
@@ -523,6 +526,8 @@ function publicUser(u, opts = {}) {
     name: u.name,
     role: u.role,
     phone: u.phone || '',
+    pictureUrl: u.picture_url || '',
+    googleLinked: !!(u.google_sub),
     qualification: u.qualification || '',
     specialization: u.specialization || '',
     registrationNumber: u.registration_number || '',
@@ -986,6 +991,14 @@ async function findUserByEmail(email) {
   return res.rows[0] || null;
 }
 
+async function findUserByGoogleSub(googleSub) {
+  const sub = String(googleSub || '').trim();
+  if (!sub) return null;
+  if (usingMemory) return mem.users.find((u) => String(u.google_sub || '') === sub) || null;
+  const res = await query('SELECT * FROM users WHERE google_sub = $1 LIMIT 1', [sub]);
+  return res.rows[0] || null;
+}
+
 /** Resolve login identifier: email, @username, or Indian mobile. */
 async function findUserByLogin(identifier) {
   const raw = String(identifier || '').trim();
@@ -1013,8 +1026,19 @@ async function createUser(input) {
   const password = String(input.password || '');
   const name = String(input.name || '').trim();
   const role = String(input.role || 'patient');
-  if (!password || password.length < 6 || !name) {
+  const earlyGoogleSub = String(input.googleSub || input.google_sub || '').trim();
+  if (!name) {
+    const err = new Error('Name is required');
+    err.status = 400;
+    throw err;
+  }
+  if (!earlyGoogleSub && (!password || password.length < 6)) {
     const err = new Error('Name and password (min 6 chars) are required');
+    err.status = 400;
+    throw err;
+  }
+  if (earlyGoogleSub && !email) {
+    const err = new Error('Google account email is required');
     err.status = 400;
     throw err;
   }
@@ -1092,14 +1116,27 @@ async function createUser(input) {
     }
   }
   const { normalizeIndianPhone } = require('./phone');
-  const password_hash = await bcrypt.hash(password, 10);
+  const googleSub = String(input.googleSub || input.google_sub || '').trim() || null;
+  const passwordRaw = password || (googleSub ? crypto.randomBytes(32).toString('hex') : '');
+  if (!passwordRaw || String(passwordRaw).length < 6) {
+    const err = new Error('Password must be at least 6 characters');
+    err.status = 400;
+    throw err;
+  }
+  const password_hash = await bcrypt.hash(passwordRaw, 10);
   const verification_status = role === 'doctor' ? 'pending' : 'approved';
   const certificate_urls = Array.isArray(input.certificateUrls)
     ? input.certificateUrls
     : (Array.isArray(input.certificate_urls) ? input.certificate_urls : []);
-  const phoneNorm = normalizeIndianPhone(input.phone) || String(input.phone || '').trim();
-  if (!phoneNorm) {
+  const phoneNorm = normalizeIndianPhone(input.phone) || '';
+  // Google Sign-In may create the account first; phone can be collected once afterward (no OTP).
+  if (!phoneNorm && !googleSub) {
     const err = new Error('Mobile number is required');
+    err.status = 400;
+    throw err;
+  }
+  if (input.phone && !phoneNorm && !normalizeIndianPhone(input.phone)) {
+    const err = new Error('Enter a valid Indian mobile number (10 digits, starting with 6–9)');
     err.status = 400;
     throw err;
   }
@@ -1111,8 +1148,10 @@ async function createUser(input) {
     name,
     role,
     username,
-    phone: phoneNorm,
+    phone: phoneNorm || '',
     phone_verified,
+    google_sub: googleSub,
+    picture_url: String(input.pictureUrl || input.picture || '').trim(),
     qualification: input.qualification || '',
     specialization: input.specialization || '',
     registration_number: input.registrationNumber || '',
@@ -1156,8 +1195,8 @@ async function createUser(input) {
       verified_at, is_self_coordinator, upi_id, online_fee, in_clinic_fee, default_meet_url,
       certificate_urls, medical_stream, hpr_id, verification_meta, phone_verified,
       clinic_name, clinic_address, clinic_timings, clinic_maps_url,
-      google_place_id, google_maps_uri, google_profile_linked
-    ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20::jsonb,$21,$22,$23::jsonb,$24,$25,$26,$27,$28,$29,$30,$31)`,
+      google_place_id, google_maps_uri, google_profile_linked, google_sub, picture_url
+    ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20::jsonb,$21,$22,$23::jsonb,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33)`,
     [
       row.id, row.email, row.password_hash, row.name, row.role, row.username, row.phone || null,
       row.qualification || null, row.specialization || null, row.registration_number || null,
@@ -1175,6 +1214,8 @@ async function createUser(input) {
       row.google_place_id || '',
       row.google_maps_uri || '',
       !!row.google_profile_linked,
+      row.google_sub || null,
+      row.picture_url || '',
     ]
   );
   return findUserById(row.id);
@@ -1365,7 +1406,21 @@ async function updateUser(id, patch, actor) {
     username: patch.username != null
       ? require('./username').normalizeUsername(patch.username)
       : user.username,
-    phone: patch.phone != null ? patch.phone : user.phone,
+    phone: (() => {
+      if (patch.phone == null) return user.phone;
+      const { normalizeIndianPhone } = require('./phone');
+      const raw = String(patch.phone || '').trim();
+      if (!raw) return '';
+      const norm = normalizeIndianPhone(raw);
+      if (!norm) {
+        const err = new Error('Enter a valid Indian mobile number (10 digits, starting with 6–9)');
+        err.status = 400;
+        throw err;
+      }
+      return norm;
+    })(),
+    google_sub: patch.googleSub != null ? (String(patch.googleSub).trim() || null) : user.google_sub,
+    picture_url: patch.pictureUrl != null ? String(patch.pictureUrl).trim() : (user.picture_url || ''),
     qualification: patch.qualification != null ? patch.qualification : user.qualification,
     specialization: patch.specialization != null ? patch.specialization : user.specialization,
     registration_number: patch.registrationNumber != null ? patch.registrationNumber : user.registration_number,
@@ -1450,7 +1505,8 @@ async function updateUser(id, patch, actor) {
       payout_method=$36, account_holder_name=$37, bank_account_number=$38, ifsc_code=$39, pan_number=$40,
       doctor_rejection_reason=$41, welcome_kit_status=$42, welcome_kit_notes=$43,
       welcome_kit_share_token=$44, welcome_kit_delivered_at=$45,
-      clinic_timings=$46, google_place_id=$47, google_maps_uri=$48, google_profile_linked=$49
+      clinic_timings=$46, google_place_id=$47, google_maps_uri=$48, google_profile_linked=$49,
+      google_sub=$50, picture_url=$51
      WHERE id=$1`,
     [
       id, next.name, next.username || null, next.phone || null, next.qualification || null,
@@ -1486,6 +1542,8 @@ async function updateUser(id, patch, actor) {
       next.google_place_id || '',
       next.google_maps_uri || '',
       !!next.google_profile_linked,
+      next.google_sub || null,
+      next.picture_url || '',
     ]
   );
   await audit(actor, 'user.update', { id });
@@ -3456,6 +3514,7 @@ module.exports = {
   initDb,
   useMemory,
   findUserByEmail,
+  findUserByGoogleSub,
   findUserByLogin,
   findUserById,
   findUserByUsername,

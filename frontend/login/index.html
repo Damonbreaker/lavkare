@@ -92,6 +92,9 @@
       <option value="doctor">Doctor</option>
       <option value="coordinator" id="roleCoordinator">Coordinator (sign in only)</option>
     </select>
+    <div id="googleSignInMount" style="margin:4px 0 14px;min-height:44px;display:flex;justify-content:center"></div>
+    <p id="googleSignInHint" class="hint" style="margin:-6px 0 12px;display:none;text-align:center">Continue with Google — no OTP required</p>
+    <div class="hint" id="orDivider" style="display:none;text-align:center;margin:0 0 12px">or use email / password</div>
     <div id="signupExtra" style="display:none">
       <label for="name">Full Name<span class="req" aria-hidden="true">*</span></label>
       <input id="name" autocomplete="name" placeholder="Your full name" required>
@@ -190,6 +193,7 @@
   <footer class="lk-login-foot" id="loginFoot"></footer>
   <script src="/assets/legal-entity.js"></script>
   <script src="/assets/api-client.js"></script>
+  <script src="/assets/google-signin.js"></script>
   <script src="/assets/google-clinic.js"></script>
   <script src="/assets/whatsapp-otp.js"></script>
   <script>
@@ -292,9 +296,136 @@
       let usernameTimer = null;
       let certificateDataUrl = '';
       let whatsappOtpEnabled = false;
+      let googleCredential = '';
       let googleClinicResults = [];
       let googleClinicBusy = false;
       let googleClinicAvailable = false;
+
+      function maybePromptPhoneThenRoute(data) {
+        const u = data && data.user;
+        const phoneOk = !!(u && window.LavKareWhatsAppOtp && LavKareWhatsAppOtp.normalizePhone(u.phone));
+        if (phoneOk && !data.needsPhone) {
+          routeAfter(data);
+          return;
+        }
+        if (!window.LavKareGoogleSignIn) {
+          routeAfter(data);
+          return;
+        }
+        LavKareGoogleSignIn.promptPhoneModal({
+          title: 'Add your mobile number',
+          onSave: async (digits) => {
+            const updated = await LavKareAPI.updateMe({ phone: digits });
+            if (updated && updated.user) LavKareAPI.setSession(LavKareAPI.getToken(), updated.user);
+            data.user = (updated && updated.user) || data.user;
+          },
+        }).then(() => routeAfter(data));
+      }
+
+      async function onGoogleCredential(credential) {
+        const err = document.getElementById('err');
+        err.style.color = '#B8001A';
+        err.textContent = '';
+        const role = roleEl.value;
+        if (role === 'coordinator') {
+          err.textContent = 'Coordinator accounts use email/password sign-in.';
+          return;
+        }
+        try {
+          if (mode === 'signup' && role === 'doctor') {
+            // Prefill doctor form; keep Google credential for final register
+            googleCredential = credential;
+            const preview = await LavKareAPI.googleSignIn({
+              credential,
+              role: 'doctor',
+              privacyConsent: !!document.getElementById('privacyConsent')?.checked,
+            });
+            if (preview.token) {
+              maybePromptPhoneThenRoute(preview);
+              return;
+            }
+            if (preview.needsDoctorSignup && preview.googleProfile) {
+              const gp = preview.googleProfile;
+              document.getElementById('name').value = gp.name || '';
+              document.getElementById('email').value = gp.email || '';
+              document.getElementById('password').required = false;
+              document.getElementById('password').placeholder = 'Optional when using Google';
+              err.style.color = '#0B6E79';
+              err.textContent = 'Google linked — complete doctor details below, then Create account.';
+              syncDocFields();
+              return;
+            }
+            err.textContent = preview.error || 'Could not start Google doctor signup';
+            return;
+          }
+          const privacyOk = mode === 'login' || !!document.getElementById('privacyConsent')?.checked;
+          const data = await LavKareAPI.googleSignIn({
+            credential,
+            role: role === 'doctor' ? 'doctor' : 'patient',
+            privacyConsent: privacyOk || mode === 'login',
+            termsAccepted: privacyOk || mode === 'login',
+            dpdpConsent: privacyOk || mode === 'login',
+            phone: (document.getElementById('phone') && document.getElementById('phone').value) || undefined,
+            username: mode === 'signup' ? normalizeLocalUsername(usernameEl.value) : undefined,
+          });
+          if (data.needsPrivacyConsent) {
+            mode = 'signup';
+            syncMode();
+            if (data.googleProfile) {
+              document.getElementById('name').value = data.googleProfile.name || '';
+              document.getElementById('email').value = data.googleProfile.email || '';
+            }
+            googleCredential = credential;
+            err.style.color = '#0B6E79';
+            err.textContent = 'Accept Privacy & Terms, then Continue with Google again.';
+            return;
+          }
+          if (data.needsDoctorSignup && data.googleProfile) {
+            googleCredential = credential;
+            mode = 'signup';
+            roleEl.value = 'doctor';
+            syncMode();
+            document.getElementById('name').value = data.googleProfile.name || '';
+            document.getElementById('email').value = data.googleProfile.email || '';
+            err.style.color = '#0B6E79';
+            err.textContent = 'Complete doctor registration fields, then Create account.';
+            return;
+          }
+          if (!data.token) {
+            err.textContent = data.error || 'Google Sign-In unavailable';
+            return;
+          }
+          maybePromptPhoneThenRoute(data);
+        } catch (e) {
+          err.textContent = e.message || 'Google Sign-In failed';
+        }
+      }
+
+      function mountGoogleButton() {
+        const mount = document.getElementById('googleSignInMount');
+        const hint = document.getElementById('googleSignInHint');
+        const orDiv = document.getElementById('orDivider');
+        if (!window.LavKareGoogleSignIn || roleEl.value === 'coordinator') {
+          if (mount) mount.innerHTML = '';
+          if (hint) hint.style.display = 'none';
+          if (orDiv) orDiv.style.display = 'none';
+          return;
+        }
+        LavKareGoogleSignIn.init().then((st) => {
+          if (!st.available) {
+            if (mount) mount.innerHTML = '';
+            if (hint) hint.style.display = 'none';
+            if (orDiv) orDiv.style.display = 'none';
+            return;
+          }
+          if (hint) hint.style.display = 'block';
+          if (orDiv) orDiv.style.display = 'block';
+          LavKareGoogleSignIn.renderButton(mount, {
+            text: 'continue_with',
+            onCredential: onGoogleCredential,
+          });
+        });
+      }
 
       function renderGoogleClinicCard() {
         const mount = document.getElementById('googleClinicMount');
@@ -361,9 +492,16 @@
 
       LavKareAPI.getPublicConfig().then((cfg) => {
         googleClinicAvailable = !!(cfg && cfg.placesAutoFillAvailable);
+        whatsappOtpEnabled = !!(cfg && cfg.whatsappOtpEnabled);
         renderGoogleClinicCard();
+        syncWaVisibility();
+        syncCreateEnabled();
+        mountGoogleButton();
       }).catch(() => {
         googleClinicAvailable = false;
+        whatsappOtpEnabled = false;
+        syncWaVisibility();
+        mountGoogleButton();
       });
 
       const waOtp = window.LavKareWhatsAppOtp.createWhatsAppOtpController({
@@ -428,6 +566,7 @@
         syncDocFields();
         syncWaVisibility();
         syncCreateEnabled();
+        mountGoogleButton();
       }
       if (window.LavKareLegal) {
         document.getElementById('loginFoot').innerHTML = LavKareLegal.footerHTML('lk-login-foot-inner');
@@ -518,11 +657,6 @@
       });
 
       LavKareAPI.registerServiceWorker();
-      LavKareAPI.getPublicConfig().then((cfg) => {
-        whatsappOtpEnabled = !!cfg.whatsappOtpEnabled;
-        syncWaVisibility();
-        syncCreateEnabled();
-      }).catch(() => {});
       syncStreamFields();
       syncMode();
 
@@ -562,13 +696,13 @@
               err.textContent = 'Please choose an available username.';
               return;
             }
-            if (!waOtp.requireOk()) {
+            if (whatsappOtpEnabled && !waOtp.requireOk()) {
               err.textContent = 'Verify your mobile number with WhatsApp OTP first.';
               return;
             }
             const password = document.getElementById('password').value;
-            if (!password || password.length < 6) {
-              document.getElementById('passwordErr').textContent = 'Password must be at least 6 characters';
+            if (!googleCredential && (!password || password.length < 6)) {
+              document.getElementById('passwordErr').textContent = 'Password must be at least 6 characters (or Continue with Google)';
               return;
             }
             const emailVal = emailEl.value.trim();
@@ -576,16 +710,20 @@
               document.getElementById('emailErr').textContent = 'Enter a valid email or leave blank';
               return;
             }
-            const phoneNorm = (window.LavKareWhatsAppOtp.normalizePhone(document.getElementById('phone').value)
-              || document.getElementById('phone').value.trim());
+            const phoneNorm = window.LavKareWhatsAppOtp.normalizePhone(document.getElementById('phone').value);
+            if (!phoneNorm) {
+              err.textContent = 'Enter a valid 10-digit Indian mobile number (starts with 6–9). No OTP required.';
+              return;
+            }
             const body = {
               role: roleEl.value,
               email: emailVal || null,
-              password,
+              password: googleCredential ? undefined : password,
               name,
               username: normalizeLocalUsername(usernameEl.value),
               phone: phoneNorm,
               phoneVerificationToken: waOtp.getToken() || undefined,
+              googleCredential: googleCredential || undefined,
               privacyConsent: true,
               termsAccepted: true,
               dpdpConsent: true,

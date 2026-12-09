@@ -498,6 +498,30 @@
       if (!S.book.teleConsent || !S.book.honestyConsent) {
         return toast('Telemedicine consent and payment agreement are required');
       }
+      try {
+        const me = (api.getUser && api.getUser()) || S.user || {};
+        const phoneOk = window.LavKareWhatsAppOtp
+          ? !!LavKareWhatsAppOtp.normalizePhone(me.phone)
+          : !!String(me.phone || '').trim();
+        if (!phoneOk) {
+          if (!window.LavKareGoogleSignIn) {
+            return toast('Add a 10-digit mobile number in your profile before booking');
+          }
+          const saved = await LavKareGoogleSignIn.promptPhoneModal({
+            title: 'Mobile number for booking',
+            onSave: async (digits) => {
+              const updated = await api.updateMe({ phone: digits });
+              if (updated && updated.user) {
+                api.setSession(api.getToken(), updated.user);
+                S.user = updated.user;
+              }
+            },
+          });
+          if (!saved) return toast('Add a mobile number to continue booking');
+        }
+      } catch (err) {
+        return toast(err.message || 'Could not save mobile number');
+      }
       S.bookBusy = true;
       render();
       try {

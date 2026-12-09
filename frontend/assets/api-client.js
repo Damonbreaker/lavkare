@@ -81,6 +81,15 @@
     getPublicConfig() {
       return this.request('/api/config/public');
     },
+    getAuthConfig() {
+      return this.request('/api/auth/config');
+    },
+    googleSignIn(body) {
+      return this.request('/api/auth/google', { method: 'POST', body: body || {} }).then((data) => {
+        if (data && data.token) this.setSession(data.token, data.user);
+        return data;
+      });
+    },
     sendWhatsAppOtp(phone) {
       return this.request('/api/auth/send-whatsapp-otp', { method: 'POST', body: { phone } });
     },

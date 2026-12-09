@@ -20,6 +20,8 @@ const CASHFREE_ENV = (process.env.CASHFREE_ENV || 'PRODUCTION').toUpperCase();
 const CASHFREE_API_VERSION = process.env.CASHFREE_API_VERSION || '2023-08-01';
 const PLATFORM_FEE_PERCENT = Number(process.env.PLATFORM_FEE_PERCENT || 15);
 const GOOGLE_MAPS_API_KEY = process.env.GOOGLE_MAPS_API_KEY || '';
+/** Google Identity Services (Sign-In) — Web Client ID (public). No client secret required for ID tokens. */
+const GOOGLE_CLIENT_ID = String(process.env.GOOGLE_CLIENT_ID || process.env.VITE_GOOGLE_CLIENT_ID || '').trim();
 /** Places API (New) — server-only; never send to frontend. Falls back to Maps key if Places key unset. */
 const GOOGLE_PLACES_API_KEY = process.env.GOOGLE_PLACES_API_KEY || process.env.GOOGLE_MAPS_API_KEY || '';
 const PLACES_MAX_SEARCH_PER_MONTH = Number(process.env.PLACES_MAX_SEARCH_PER_MONTH || 4500);
@@ -100,6 +102,7 @@ module.exports = {
   CASHFREE_API_VERSION,
   PLATFORM_FEE_PERCENT,
   GOOGLE_MAPS_API_KEY,
+  GOOGLE_CLIENT_ID,
   GOOGLE_PLACES_API_KEY,
   PLACES_MAX_SEARCH_PER_MONTH,
   PLACES_MAX_DETAILS_PER_MONTH,

@@ -3,7 +3,7 @@
 const express = require('express');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
-const { JWT_SECRET, JWT_EXPIRES, POLICY_VERSION, WHATSAPP_CLOUD_ENABLED } = require('../config');
+const { JWT_SECRET, JWT_EXPIRES, POLICY_VERSION, WHATSAPP_CLOUD_ENABLED, GOOGLE_CLIENT_ID } = require('../config');
 const db = require('../db');
 const { authRequired, clientMeta } = require('../middleware/auth');
 const { createRateLimiter } = require('../middleware/rateLimit');
@@ -11,6 +11,7 @@ const { normalizeUsername, isValidUsername, suggestUsername } = require('../user
 const { runDoctorVerification } = require('../doctorVerify');
 const { normalizeIndianPhone } = require('../phone');
 const { isWhatsAppCloudReady, sendWhatsAppOtp } = require('../whatsapp');
+const { googleAuthConfigured, verifyGoogleIdToken } = require('../googleAuth');
 
 const router = express.Router();
 const OTP_COOLDOWN_SECONDS = 45;
@@ -117,10 +118,24 @@ function signUser(user) {
   );
 }
 
+router.get('/config', (_req, res) => {
+  res.json({
+    available: googleAuthConfigured(),
+    googleClientId: googleAuthConfigured() ? GOOGLE_CLIENT_ID : '',
+    googleSignIn: googleAuthConfigured(),
+    whatsappOtpEnabled: !!(WHATSAPP_CLOUD_ENABLED && isWhatsAppCloudReady()),
+    whatsappCloudEnabled: !!WHATSAPP_CLOUD_ENABLED,
+  });
+});
+
 router.post('/send-whatsapp-otp', otpSendLimiter, async (req, res) => {
   try {
-    if (!isWhatsAppCloudReady()) {
-      return res.status(503).json({ error: 'WhatsApp OTP is temporarily unavailable' });
+    if (!WHATSAPP_CLOUD_ENABLED || !isWhatsAppCloudReady()) {
+      return res.status(503).json({
+        error: 'WhatsApp OTP is disabled',
+        available: false,
+        whatsappCloudEnabled: !!WHATSAPP_CLOUD_ENABLED,
+      });
     }
     const phoneE164 = normalizeIndianPhone(req.body?.phone);
     if (!phoneE164) {
@@ -164,8 +179,11 @@ router.post('/send-whatsapp-otp', otpSendLimiter, async (req, res) => {
 
 router.post('/verify-whatsapp-otp', otpVerifyLimiter, async (req, res) => {
   try {
-    if (!isWhatsAppCloudReady()) {
-      return res.status(503).json({ error: 'WhatsApp OTP is temporarily unavailable' });
+    if (!WHATSAPP_CLOUD_ENABLED || !isWhatsAppCloudReady()) {
+      return res.status(503).json({
+        error: 'WhatsApp OTP is disabled',
+        available: false,
+      });
     }
     const phoneE164 = normalizeIndianPhone(req.body?.phone);
     const otp = String(req.body?.otp || req.body?.code || '').trim();
@@ -196,6 +214,122 @@ router.post('/verify-whatsapp-otp', otpVerifyLimiter, async (req, res) => {
   }
 });
 
+router.post('/google', authLimiter, async (req, res) => {
+  try {
+    if (!googleAuthConfigured()) {
+      return res.json({ available: false, error: 'Google Sign-In is not configured' });
+    }
+    const body = req.body || {};
+    const profile = await verifyGoogleIdToken(body.credential || body.idToken || body.token);
+    if (!profile.email) {
+      return res.status(400).json({ error: 'Google account did not provide an email' });
+    }
+    let role = String(body.role || 'patient').toLowerCase();
+    if (role === 'coordinator') {
+      return res.status(403).json({ error: 'Coordinator accounts cannot be self-registered via Google' });
+    }
+    if (!['patient', 'doctor'].includes(role)) role = 'patient';
+
+    let user = await db.findUserByGoogleSub(profile.sub);
+    if (!user) user = await db.findUserByEmail(profile.email);
+
+    if (user) {
+      // Link Google identity to existing account (email match)
+      const patch = {};
+      if (!user.google_sub) patch.googleSub = profile.sub;
+      if (profile.picture && !user.picture_url) patch.pictureUrl = profile.picture;
+      if (profile.name && !user.name) patch.name = profile.name;
+      if (Object.keys(patch).length) {
+        await db.updateUser(user.id, patch, { id: user.id, role: user.role });
+        user = await db.findUserById(user.id);
+      }
+      const token = signUser(user);
+      await db.audit({ id: user.id, role: user.role }, 'auth.google_login', { email: user.email });
+      const needsDoctorDeclaration = user.role === 'doctor'
+        && !(await db.hasConsent(user.id, 'doctor_declaration', POLICY_VERSION));
+      return res.json({
+        available: true,
+        isNew: false,
+        token,
+        user: db.publicUser(user, { revealPayout: true }),
+        needsDoctorDeclaration,
+        needsPhone: !normalizeIndianPhone(user.phone),
+        policyVersion: POLICY_VERSION,
+      });
+    }
+
+    // New Google user
+    if (role === 'doctor') {
+      // Doctor still needs registration/certificate fields — hand profile back to the form.
+      return res.json({
+        available: true,
+        isNew: true,
+        needsDoctorSignup: true,
+        googleProfile: {
+          sub: profile.sub,
+          email: profile.email,
+          name: profile.name,
+          picture: profile.picture,
+        },
+        message: 'Continue doctor registration with your Google account linked',
+      });
+    }
+
+    const privacyOk = !!(body.privacyConsent || body.termsAccepted || body.dpdpConsent || body.acceptedPrivacy);
+    if (!privacyOk) {
+      return res.status(400).json({
+        error: 'Accept Privacy Policy and Terms to create a LavKare account with Google',
+        needsPrivacyConsent: true,
+        googleProfile: {
+          sub: profile.sub,
+          email: profile.email,
+          name: profile.name,
+          picture: profile.picture,
+        },
+      });
+    }
+
+    const phoneE164 = normalizeIndianPhone(body.phone) || '';
+    user = await db.createUser({
+      email: profile.email,
+      name: profile.name || profile.email.split('@')[0],
+      role: 'patient',
+      phone: phoneE164 || undefined,
+      googleSub: profile.sub,
+      pictureUrl: profile.picture,
+      username: body.username,
+      phoneVerified: false,
+    });
+    const meta = clientMeta(req);
+    await db.createConsent({
+      userId: user.id,
+      role: user.role,
+      appointmentId: null,
+      consentType: 'dpdp_privacy',
+      policyVersion: body.policyVersion || POLICY_VERSION,
+      ip: meta.ip,
+      userAgent: meta.userAgent,
+    });
+    await db.audit({ id: user.id, role: user.role }, 'auth.google_register', { email: user.email });
+    const token = signUser(user);
+    return res.status(201).json({
+      available: true,
+      isNew: true,
+      token,
+      user: db.publicUser(user),
+      needsPhone: !normalizeIndianPhone(user.phone),
+      policyVersion: POLICY_VERSION,
+      message: 'Account created with Google',
+    });
+  } catch (err) {
+    console.error(err);
+    return res.status(err.status || 500).json({
+      available: googleAuthConfigured(),
+      error: err.message || 'Google Sign-In failed',
+    });
+  }
+});
+
 router.post('/register', authLimiter, async (req, res) => {
   try {
     const body = req.body || {};
@@ -214,8 +348,17 @@ router.post('/register', authLimiter, async (req, res) => {
         error: 'You must accept the Privacy Policy and Terms (DPDP consent) to create an account',
       });
     }
+
+    let googleProfile = null;
+    if (body.googleCredential || body.credential) {
+      googleProfile = await verifyGoogleIdToken(body.googleCredential || body.credential);
+    }
+
     const phoneGate = requirePhoneVerificationToken(body);
-    const phoneE164 = phoneGate.phoneE164 || normalizeIndianPhone(body.phone) || String(body.phone || '').trim();
+    const phoneE164 = phoneGate.phoneE164 || normalizeIndianPhone(body.phone) || '';
+    if (!phoneE164) {
+      return res.status(400).json({ error: 'Enter a valid Indian mobile number (10 digits, starting with 6–9)' });
+    }
     if (WHATSAPP_CLOUD_ENABLED && isWhatsAppCloudReady() && phoneE164) {
       const taken = await db.findUserByPhone(phoneE164);
       if (taken) {
@@ -233,14 +376,19 @@ router.post('/register', authLimiter, async (req, res) => {
         return res.status(400).json({ error: 'Certificate must be JPG, PNG, or PDF' });
       }
     }
+    if (!googleProfile && (!body.password || String(body.password).length < 6)) {
+      return res.status(400).json({ error: 'Password must be at least 6 characters (or Continue with Google)' });
+    }
     let user = await db.createUser({
-      email: body.email,
+      email: (googleProfile && googleProfile.email) || body.email,
       password: body.password,
-      name: body.name,
+      name: body.name || (googleProfile && googleProfile.name) || '',
       role,
       username: body.username,
       phone: phoneE164 || body.phone,
       phoneVerified: phoneGate.phoneVerified,
+      googleSub: googleProfile ? googleProfile.sub : undefined,
+      pictureUrl: googleProfile ? googleProfile.picture : undefined,
       qualification: body.qualification,
       specialization: body.specialization,
       registrationNumber: body.registrationNumber,
@@ -353,7 +501,18 @@ router.get('/me', authRequired, async (req, res) => {
 
 router.patch('/me', authRequired, async (req, res) => {
   try {
-    const updated = await db.updateUser(req.user.id, req.body || {}, req.user);
+    const body = req.body || {};
+    // Phone updates never require WhatsApp OTP (format validation only).
+    if (body.phone != null && String(body.phone).trim()) {
+      const phone = normalizeIndianPhone(body.phone);
+      if (!phone) {
+        return res.status(400).json({ error: 'Enter a valid Indian mobile number (10 digits, starting with 6–9)' });
+      }
+      body.phone = phone;
+      // Saving a number without OTP does not mark it WhatsApp-verified
+      if (body.phoneVerified == null) body.phoneVerified = false;
+    }
+    const updated = await db.updateUser(req.user.id, body, req.user);
     if (!updated) return res.status(404).json({ error: 'Not found' });
     res.json({ user: updated });
   } catch (err) {
@@ -361,7 +520,7 @@ router.patch('/me', authRequired, async (req, res) => {
     if (String(err.message || '').includes('unique') || err.code === '23505') {
       return res.status(409).json({ error: 'Username already taken' });
     }
-    res.status(500).json({ error: 'Failed to update profile' });
+    res.status(err.status || 500).json({ error: err.message || 'Failed to update profile' });
   }
 });
 
