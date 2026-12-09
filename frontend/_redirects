@@ -13,14 +13,14 @@
 /patients    /patient/      301
 /refund-policy  /refund.html  301
 /refund-policy/ /refund.html  301
-/privacy  /privacy.html  200
-/privacy/ /privacy.html  200
-/terms  /terms.html  200
-/terms/ /terms.html  200
+# /privacy and /terms are served from privacy.html / terms.html via Cloudflare Pretty URLs.
+# Do not add /privacy → /privacy.html 200 rewrites — they loop with Pretty URL 308s.
 /termsandcondition  /terms  301
 /termsandcondition/ /terms  301
 /termsandconditions  /terms  301
 /termsandconditions/ /terms  301
+/terms.html  /terms  301
+/privacy.html  /privacy  301
 /telemedicine-disclaimer  /telemedicine-disclaimer.html  301
 /telemedicine-disclaimer/ /telemedicine-disclaimer.html  301
 /disclaimer  /telemedicine-disclaimer.html  301
