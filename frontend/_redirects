@@ -13,6 +13,14 @@
 /patients    /patient/      301
 /refund-policy  /refund.html  301
 /refund-policy/ /refund.html  301
+/privacy  /privacy.html  200
+/privacy/ /privacy.html  200
+/terms  /terms.html  200
+/terms/ /terms.html  200
+/termsandcondition  /terms  301
+/termsandcondition/ /terms  301
+/termsandconditions  /terms  301
+/termsandconditions/ /terms  301
 /telemedicine-disclaimer  /telemedicine-disclaimer.html  301
 /telemedicine-disclaimer/ /telemedicine-disclaimer.html  301
 /disclaimer  /telemedicine-disclaimer.html  301

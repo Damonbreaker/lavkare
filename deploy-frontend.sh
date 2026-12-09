@@ -119,6 +119,24 @@ maj="$(node_major node)"
 command -v npx >/dev/null 2>&1 || die "npx not found after Node setup"
 [[ -d "$ROOT/frontend" ]] || die "frontend/ directory missing"
 
+# Load public Google Client ID for the static build (never Places / JWT secrets).
+ENV_FILE="${SECRETS_DIR}/lavkare.env"
+if [[ -f "$ENV_FILE" ]]; then
+  set -a
+  # shellcheck disable=SC1090
+  source "$ENV_FILE"
+  set +a
+fi
+export VITE_GOOGLE_CLIENT_ID="${VITE_GOOGLE_CLIENT_ID:-${GOOGLE_CLIENT_ID:-}}"
+export GOOGLE_CLIENT_ID="${GOOGLE_CLIENT_ID:-${VITE_GOOGLE_CLIENT_ID:-}}"
+
+info "Building frontend (inject VITE_GOOGLE_CLIENT_ID)"
+cd "$ROOT/frontend"
+npm run build
+[[ -n "${VITE_GOOGLE_CLIENT_ID}" ]] \
+  && echo "VITE_GOOGLE_CLIENT_ID: set (${#VITE_GOOGLE_CLIENT_ID} chars)" \
+  || echo "WARN: VITE_GOOGLE_CLIENT_ID empty — Google Sign-In will use API config only"
+
 info "Deploying frontend/ → Cloudflare Pages project '${PROJECT_NAME}'"
 cd "$ROOT"
 npx --yes wrangler@latest pages deploy frontend --project-name="${PROJECT_NAME}"

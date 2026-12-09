@@ -1,0 +1,10 @@
+{
+  "name": "lavkare-frontend",
+  "private": true,
+  "version": "1.0.0",
+  "description": "LavKare static frontend (Cloudflare Pages). Build injects public Google Client ID.",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "predeploy": "npm run build"
+  }
+}

@@ -14,6 +14,7 @@
     phoneDigits: '917905104118',
     phoneRaw: '7905104118',
     email: 'jatinpratapsingh123@gmail.com',
+    supportEmail: 'support@lavkare.in',
     sla: 'Acknowledgment within 48 hours · Resolution within 15 working days',
     policyVersion: '2026-04-01',
   };
@@ -27,8 +28,8 @@
     return `<footer class="${cls}">
       <div><strong>${esc(ENTITY.brand)}</strong> · Udyam ${esc(ENTITY.udyam)}</div>
       <div class="lk-foot-links" style="margin-top:8px;display:flex;flex-wrap:wrap;gap:8px 14px">
-        <a href="/terms">Terms</a>
-        <a href="/privacy">Privacy</a>
+        <a href="/privacy">Privacy Policy</a>
+        <a href="/terms">Terms &amp; Conditions</a>
         <a href="/refund-policy">Refund Policy</a>
         <a href="/telemedicine-disclaimer">Telemedicine Disclaimer</a>
         <a href="/contact">Contact</a>
